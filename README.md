@@ -37,13 +37,33 @@ python run.py                    # http://localhost:5000/api/health
 pytest                           # run tests
 ```
 
+Or run it exactly as production does, in Docker (nginx on port 80 → gunicorn):
+
+```bash
+cd backend
+cp .env.example .env
+docker compose up --build        # http://localhost/api/health
+```
+
+Both containers use `restart: unless-stopped`, so they restart automatically if
+they crash and come back after the server reboots. The API container also has a
+health check (`docker compose ps` shows `healthy`).
+
+Handy commands on the VPS (`cd /opt/telstra-hackathon/backend`):
+
+```bash
+docker compose ps                # status + health
+docker compose logs -f api       # live logs
+docker compose restart api       # manual restart
+```
+
 ## Releasing
 
 Releases are triggered by pushing a git tag.
 
 | What | Command | Result |
 |------|---------|--------|
-| Deploy backend to VPS | `git tag backend-v0.1.0 && git push origin backend-v0.1.0` | Tests run, code is synced to `31.220.63.39`, gunicorn restarts, health check at `http://31.220.63.39/api/health` |
+| Deploy backend to VPS | `git tag backend-v0.1.0 && git push origin backend-v0.1.0` | Tests run, code is synced to `31.220.63.39`, `docker compose up -d --build` rebuilds and restarts the containers, health check at `http://31.220.63.39/api/health` |
 | Production app build | `git tag mobile-v0.1.0 && git push origin mobile-v0.1.0` | EAS production build (Android `.aab`) starts on expo.dev |
 
 Bump the version number each time (tags must be unique). The mobile build can
@@ -54,12 +74,14 @@ also be started manually from the Actions tab, with a choice of android / ios / 
 **Backend / VPS**
 
 1. On the VPS, run the setup script once as a sudo-capable user (installs
-   Python, nginx, a systemd service and a passwordless restart rule):
+   Docker, starts it on boot, adds you to the `docker` group, creates the app
+   folder and a `.env`):
    ```bash
    scp backend/deploy/setup-server.sh <user>@31.220.63.39:~
    ssh <user>@31.220.63.39 'bash setup-server.sh'
    ```
-   Then put real secrets in `/opt/telstra-hackathon/backend/.env` on the server.
+   Log out and back in once so the `docker` group applies, then put real
+   secrets in `/opt/telstra-hackathon/backend/.env` on the server.
 2. Create an SSH key just for deploys and authorise it on the VPS:
    ```bash
    ssh-keygen -t ed25519 -f deploy_key -N "" -C "github-actions"

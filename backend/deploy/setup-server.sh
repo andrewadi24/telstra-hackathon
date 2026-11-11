@@ -1,27 +1,46 @@
 #!/usr/bin/env bash
-# One-time VPS setup for the Flask backend. Run ON THE VPS as the deploy user
-# (a user with sudo), e.g.:
-#   scp backend/deploy/setup-server.sh deploy@31.220.63.39:~ && ssh deploy@31.220.63.39 'bash setup-server.sh'
+# One-time VPS setup for the Dockerised Flask backend. Run ON THE VPS as the
+# deploy user (a user with sudo), e.g.:
+#   scp backend/deploy/setup-server.sh <user>@31.220.63.39:~ && ssh <user>@31.220.63.39 'bash setup-server.sh'
 #
 # Afterwards, pushing a tag like backend-v0.1.0 deploys automatically.
 set -euo pipefail
 
 APP_DIR=/opt/telstra-hackathon/backend
-SERVICE=telstra-backend
 DEPLOY_USER="$(whoami)"
 
-echo "==> Installing system packages"
-sudo apt-get update -y
-sudo apt-get install -y python3 python3-venv python3-pip nginx rsync curl
+if ! command -v docker >/dev/null; then
+  echo "==> Installing Docker Engine + Compose plugin"
+  curl -fsSL https://get.docker.com | sudo sh
+fi
+
+echo "==> Starting Docker on boot (so containers come back after a reboot)"
+sudo systemctl enable --now docker
+
+echo "==> Letting $DEPLOY_USER run docker without sudo"
+sudo usermod -aG docker "$DEPLOY_USER"
+
+# Clean up the earlier non-Docker setup if it was installed (frees port 80)
+if systemctl list-unit-files | grep -q '^telstra-backend.service'; then
+  echo "==> Removing old systemd service"
+  sudo systemctl disable --now telstra-backend || true
+  sudo rm -f /etc/systemd/system/telstra-backend.service /etc/sudoers.d/telstra-backend
+  sudo systemctl daemon-reload
+fi
+if systemctl is-active --quiet nginx 2>/dev/null; then
+  echo "==> Stopping host nginx (nginx now runs in Docker)"
+  sudo systemctl disable --now nginx
+fi
 
 echo "==> Creating $APP_DIR owned by $DEPLOY_USER"
 sudo mkdir -p "$APP_DIR"
 sudo chown -R "$DEPLOY_USER":"$DEPLOY_USER" /opt/telstra-hackathon
+rm -rf "$APP_DIR/.venv"
 
 if [ ! -f "$APP_DIR/.env" ]; then
-  echo "==> Creating empty $APP_DIR/.env (fill in real secrets later)"
+  echo "==> Creating $APP_DIR/.env (fill in real secrets later)"
   cat > "$APP_DIR/.env" <<EOF
-SECRET_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+SECRET_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 CORS_ORIGINS=*
 TELSTRA_CLIENT_ID=
 TELSTRA_CLIENT_SECRET=
@@ -29,53 +48,8 @@ EOF
   chmod 600 "$APP_DIR/.env"
 fi
 
-echo "==> Installing systemd service"
-sudo tee /etc/systemd/system/$SERVICE.service >/dev/null <<EOF
-[Unit]
-Description=Telstra Hackathon Flask backend (gunicorn)
-After=network.target
-
-[Service]
-User=$DEPLOY_USER
-WorkingDirectory=$APP_DIR
-EnvironmentFile=$APP_DIR/.env
-ExecStart=$APP_DIR/.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8000 run:app
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-sudo systemctl daemon-reload
-sudo systemctl enable $SERVICE
-
-echo "==> Allowing $DEPLOY_USER to restart the service without a password"
-echo "$DEPLOY_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart $SERVICE, /usr/bin/systemctl status $SERVICE" \
-  | sudo tee /etc/sudoers.d/$SERVICE >/dev/null
-sudo chmod 440 /etc/sudoers.d/$SERVICE
-
-echo "==> Configuring nginx (port 80 -> gunicorn :8000)"
-sudo tee /etc/nginx/sites-available/$SERVICE >/dev/null <<'EOF'
-server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
-    server_name _;
-
-    location / {
-        proxy_pass http://127.0.0.1:8000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-EOF
-sudo ln -sf /etc/nginx/sites-available/$SERVICE /etc/nginx/sites-enabled/$SERVICE
-sudo rm -f /etc/nginx/sites-enabled/default
-sudo nginx -t && sudo systemctl reload nginx
-
 if command -v ufw >/dev/null && sudo ufw status | grep -q active; then
-  sudo ufw allow 'Nginx HTTP'
+  sudo ufw allow 80/tcp
 fi
 
-echo "==> Done. Push a backend-v* tag to deploy."
+echo "==> Done. Log out and back in once (for the docker group), then push a backend-v* tag to deploy."

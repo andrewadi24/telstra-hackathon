@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+tests/
+deploy/
+Dockerfile
+docker-compose.yml
+.dockerignore
