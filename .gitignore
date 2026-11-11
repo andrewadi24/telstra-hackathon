@@ -7,3 +7,7 @@ Thumbs.db
 # Secrets
 .env
 *.env.local
+
+# Deploy SSH key (created by scripts/bootstrap-vps.sh)
+deploy_key
+deploy_key.pub
