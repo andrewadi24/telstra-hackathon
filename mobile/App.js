@@ -1,25 +1,45 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
+import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
+import { MapsScreen } from './src/screens/MapsScreen';
+import { colors } from './src/theme/colors';
 
-import { API_URL } from './src/config';
+const NAV_ITEMS = [
+  {
+    key: 'maps',
+    label: 'Maps',
+    renderIcon: (color) => <MapIcon size={22} color={color} />,
+  },
+  {
+    key: 'groups',
+    label: 'Groups',
+    renderIcon: (color) => <GroupsIcon size={22} color={color} />,
+  },
+];
 
 export default function App() {
-  const [apiStatus, setApiStatus] = useState('checking…');
-
-  useEffect(() => {
-    fetch(`${API_URL}/api/health`)
-      .then((res) => res.json())
-      .then((data) => setApiStatus(data.status))
-      .catch(() => setApiStatus('unreachable'));
-  }, []);
+  const [activeTab, setActiveTab] = useState('groups');
+  const topInset = Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 44;
+  const bottomInset = Platform.OS === 'ios' ? 20 : 0;
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Telstra Hackathon</Text>
-      <Text>Backend: {apiStatus}</Text>
-      <Text style={styles.muted}>{API_URL}</Text>
-      <StatusBar style="auto" />
+    <View style={[styles.container, { paddingTop: topInset }]}>
+      <StatusBar style="light" />
+      <View style={styles.content}>
+        {activeTab === 'maps' ? (
+          <MapsScreen onBackToGroups={() => setActiveTab('groups')} />
+        ) : (
+          <GroupDetailScreen onBack={() => {}} />
+        )}
+      </View>
+      <BottomNavBar
+        items={NAV_ITEMS}
+        activeKey={activeTab}
+        onSelect={setActiveTab}
+        bottomInset={bottomInset}
+      />
     </View>
   );
 }
@@ -27,11 +47,9 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    backgroundColor: colors.surface,
   },
-  title: { fontSize: 20, fontWeight: '700' },
-  muted: { color: '#888', fontSize: 12 },
+  content: {
+    flex: 1,
+  },
 });
