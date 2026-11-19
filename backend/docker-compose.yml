@@ -5,6 +5,8 @@ services:
     build: .
     image: telstra-backend-api:latest
     env_file: .env
+    volumes:
+      - trip-data:/app/instance
     restart: unless-stopped        # restarts on crash and after VPS reboot
     expose:
       - "8000"
@@ -25,3 +27,6 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  trip-data:

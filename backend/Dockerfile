@@ -13,6 +13,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY . .
+RUN mkdir -p /app/instance && chown appuser:appuser /app/instance
 
 USER appuser
 EXPOSE 8000

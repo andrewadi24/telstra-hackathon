@@ -1,21 +1,26 @@
-def mock_telstra_loss_of_connectivity():
-    """
-    This endpoint is used to mock a loss of connectivity event from Telstra.
+"""Emit a simulated callback to the running local backend.
 
-    TODO: Implement the logic to simulate a loss of connectivity event and send a notification to all users in the group / trip when a member of the group / trip loses connectivity.
-    """
-    url = "http://localhost:5000/webhooks/telstra_loss_of_connectivity"
+From backend/: python -m app.loss_of_connectivity 4
+The subscription specification describes registration. This callback body is
+the demo's own event format.
+"""
+import argparse
+import time
 
-    simulation = {
-        "event": "loss_of_connectivity",
-        "timestamp": "2023-09-01T12:00:00Z",
-        "details": {
-            "device_id": "1234567890",
-            "location": {
-                "latitude": -33.865143,
-                "longitude": 151.209900
-            }
-        }
-    }
+import requests
 
-    return 0
+
+def mock_telstra_loss_of_connectivity(member_id="4"):
+    response = requests.post(
+        "http://localhost:5000/api/webhooks/telstra_loss_of_connectivity",
+        json={"memberId": member_id, "observedAt": time.time_ns() // 1_000_000},
+        timeout=5,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("member_id")
+    print(mock_telstra_loss_of_connectivity(parser.parse_args().member_id))

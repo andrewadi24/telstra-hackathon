@@ -16,6 +16,7 @@ import {
   StatusSummaryCard,
 } from '../components';
 import { colors } from '../theme/colors';
+import { HeartbeatIntervalSelector } from '../components/HeartbeatIntervalSelector';
 
 export const DUMMY_MEMBERS = [
   {
@@ -53,7 +54,8 @@ export const DUMMY_MEMBERS = [
     subtitle: 'Just now · on track',
     badgeVariant: 'good',
     summaryGroup: 'ok',
-    isSelf: true  
+    isSelf: true,
+    isLeader: true,
   },
   {
     id: '5',
@@ -135,6 +137,8 @@ export function sortMembers(members) {
 
 export function GroupDetailScreen({
   groupName = 'Group Name',
+  heartbeat,
+  onChangeInterval,
   members = DUMMY_MEMBERS,
   loading = false,
   error = null,
@@ -196,7 +200,9 @@ export function GroupDetailScreen({
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
+            {heartbeat && <HeartbeatIntervalSelector heartbeat={heartbeat} onChangeInterval={onChangeInterval} />}
             <Text style={styles.sectionLabel}>Status</Text>
             <View style={styles.summaryRow}>
               <StatusSummaryCard
@@ -264,7 +270,7 @@ export function GroupDetailScreen({
                   const isStaleConnected =
                     member.summaryGroup === 'ok' &&
                     !isSelfMember(member) &&
-                    getLastSeenMinutes(member) >= STALE_CONNECTED_MINUTES;
+                    (heartbeat ? member.missedHeartbeats > 0 : getLastSeenMinutes(member) >= STALE_CONNECTED_MINUTES);
 
                   return (
                     <MemberListItem
@@ -272,8 +278,9 @@ export function GroupDetailScreen({
                       name={member.name}
                       initials={member.initials}
                       avatarStatus={member.avatarStatus}
-                      subtitle={member.subtitle}
+                      subtitle={member.isLeader ? `Trip leader · ${member.subtitle}` : member.subtitle}
                       badgeVariant={member.badgeVariant}
+                      badgeLabel={member.badgeLabel}
                       stale={isStaleConnected}
                       showDivider={index < visibleMembers.length - 1}
                       onPress={onMemberPress ? () => onMemberPress(member) : undefined}

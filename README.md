@@ -25,6 +25,24 @@ The API URL comes from `EXPO_PUBLIC_API_URL`. For local dev on a phone, create
 
 ## Backend (Flask)
 
+The demo trip shares a five-minute heartbeat. With Expo Go in the foreground, each
+member samples on the same server-clock boundaries and queues the sample if offline.
+The Groups screen shows the current interval and next heartbeat, and refreshes member results as they arrive.
+Flask allows 30 seconds for delivery before marking a scheduled heartbeat missed.
+Andrew is the demo trip leader and the default Expo member (ID `4`). The app opens
+on the group's member list. At the top, tap **Edit interval** beside **Heartbeat**,
+choose a preset or enter 1–1440 whole minutes, then tap **Save**. The back arrow
+opens the **Groups** list. Tap the group name to return to its members.
+The setting is stored with the trip. Other members see it on their next group refresh.
+To try the member view, run a separate Expo session with `EXPO_PUBLIC_MEMBER_ID=3` (Josh).
+The demo API checks the supplied member ID when handling `PUT /api/group/heartbeat`,
+for example `{"memberId":"4","intervalMinutes":2}`. The demo has no sign-in.
+
+To assess phone GPS against a real trip area, set `TRIP_AREA` in `backend/.env`
+to `latitude,longitude,radius_in_metres` and restart Flask. A fresh fix whose
+accuracy circle lies outside that area raises a possible-lost alert even while
+the phone is connected. The demo also supports simulated Telstra location evidence.
+
 Requires Python 3.11+.
 
 ```bash
