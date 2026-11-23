@@ -6,6 +6,11 @@ import { AlertTriangleIcon, CheckCircleIcon } from './Icons';
 import { StatusBadge } from './StatusBadge';
 
 const STATUS_DESCRIPTIONS = {
+  off_route: {
+    title: 'Off route',
+    description:
+      'Last reported location is outside the expected trip area. Check in or follow up with the member.',
+  },
   no_signal: {
     title: 'No signal',
     description:
@@ -29,13 +34,26 @@ const STATUS_DESCRIPTIONS = {
 };
 
 function getLocationLabel(member) {
-  if (typeof member?.lat === 'number' && typeof member?.lng === 'number') {
-    const coords = `${member.lat.toFixed(4)}, ${member.lng.toFixed(4)}`;
+  const loc = member?.telemetry?.location;
+  const lat = typeof member?.lat === 'number' ? member.lat : loc?.latitude;
+  const lng = typeof member?.lng === 'number' ? member.lng : loc?.longitude;
+
+  if (typeof lat === 'number' && typeof lng === 'number') {
+    const coords = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
     return member.location ? `${member.location} (${coords})` : coords;
   }
   if (member?.location) return member.location;
-  const parts = (member?.subtitle ?? '').split('·');
-  return parts.length > 1 ? parts[1].trim() : 'Unknown';
+  return 'Unknown';
+}
+
+function getHeaderSubtitle(member) {
+  const timeText =
+    typeof member?.lastSeenMinutes === 'number'
+      ? member.lastSeenMinutes > 0
+        ? `${member.lastSeenMinutes} min ago`
+        : 'Just now'
+      : (member?.subtitle ?? '').split('·')[0].trim();
+  return member?.isLeader && timeText ? `Trip leader · ${timeText}` : timeText;
 }
 
 export function MemberStatusSheet({
@@ -90,17 +108,19 @@ export function MemberStatusSheet({
                   numberOfLines={1}
                   ellipsizeMode="tail"
                 >
-                  {member.subtitle}
+                  {getHeaderSubtitle(member)}
                 </Text>
                 {stale ? <AlertTriangleIcon size={13} color={colors.warn} /> : null}
               </View>
             </View>
-            <StatusBadge variant={member.badgeVariant} />
+            <StatusBadge variant={member.badgeVariant} label={member.badgeLabel} />
           </View>
 
           <View style={styles.infoBox}>
-            <Text style={styles.infoTitle}>What {statusInfo.title} means</Text>
-            <Text style={styles.infoBody}>{statusInfo.description}</Text>
+            <Text style={styles.infoTitle}>
+              {member.reason ? 'Status details' : `What ${statusInfo.title} means`}
+            </Text>
+            <Text style={styles.infoBody}>{member.reason || statusInfo.description}</Text>
           </View>
 
           <View style={styles.metaCard}>

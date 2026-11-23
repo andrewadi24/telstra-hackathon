@@ -104,6 +104,7 @@ export const DUMMY_MEMBERS = [
 const STALE_MINUTES = 10;
 
 const STATUS_PRIORITY = {
+  off_route: 0,
   no_signal: 0,
   weak: 1,
   fair: 2,
@@ -123,6 +124,16 @@ function getLastSeenMinutes(member) {
 
 function isSelfMember(member) {
   return Boolean(member.isSelf) || /\(you\)\s*$/i.test(member.name ?? '');
+}
+
+function formatListSubtitle(member) {
+  const timeText =
+    typeof member.lastSeenMinutes === 'number'
+      ? member.lastSeenMinutes > 0
+        ? `${member.lastSeenMinutes} min ago`
+        : 'Just now'
+      : (member.subtitle ?? '').split('·')[0].trim();
+  return member.isLeader && timeText ? `Trip leader · ${timeText}` : timeText;
 }
 
 export function sortMembers(members) {
@@ -294,7 +305,7 @@ export function GroupDetailScreen({
                       key={member.id}
                       name={member.name}
                       initials={member.initials}
-                      subtitle={member.isLeader ? `Trip leader · ${member.subtitle}` : member.subtitle}
+                      subtitle={formatListSubtitle(member)}
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}

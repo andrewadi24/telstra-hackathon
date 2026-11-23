@@ -1,8 +1,14 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
-import { NoSignalIcon, SignalBarsIcon } from './Icons';
+import { NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
 
 const BADGE_CONFIG = {
+  off_route: {
+    label: 'Off route',
+    bg: colors.dangerBg,
+    fg: colors.white,
+    renderIcon: (fg) => <OffRouteIcon size={13} color={fg} />,
+  },
   no_signal: {
     label: 'No signal',
     bg: colors.dangerBg,
