@@ -11,6 +11,7 @@ import {
   AlertTriangleIcon,
   CheckCircleIcon,
   MemberListItem,
+  MemberStatusSheet,
   ScreenHeader,
   SignalBarsIcon,
   StatusSummaryCard,
@@ -25,7 +26,9 @@ export const DUMMY_MEMBERS = [
     initials: 'SL',
     avatarStatus: 'danger',
     subtitle: '18 min ago · 2.4 km NE',
-    badgeVariant: 'off_route',
+    lat: -37.7982,
+    lng: 144.9814,
+    badgeVariant: 'no_signal',
     summaryGroup: 'danger',
   },
   {
@@ -33,7 +36,9 @@ export const DUMMY_MEMBERS = [
     name: 'Priya Nair',
     initials: 'PN',
     avatarStatus: 'danger',
-    subtitle: '22 min ago · on track',
+    subtitle: '22 min ago · 620 m NW',
+    lat: -37.8091,
+    lng: 144.9582,
     badgeVariant: 'no_signal',
     summaryGroup: 'danger',
   },
@@ -42,7 +47,9 @@ export const DUMMY_MEMBERS = [
     name: 'Josh Tan',
     initials: 'JT',
     avatarStatus: 'warn',
-    subtitle: '3 min ago · on track',
+    subtitle: '3 min ago · 350 m N',
+    lat: -37.8105,
+    lng: 144.9631,
     badgeVariant: 'weak',
     summaryGroup: 'warn',
   },
@@ -51,7 +58,9 @@ export const DUMMY_MEMBERS = [
     name: 'Andrew (you)',
     initials: 'AM',
     avatarStatus: 'ok',
-    subtitle: 'Just now · on track',
+    subtitle: 'Just now · Current location',
+    lat: -37.8136,
+    lng: 144.9631,
     badgeVariant: 'good',
     summaryGroup: 'ok',
     isSelf: true,
@@ -62,7 +71,9 @@ export const DUMMY_MEMBERS = [
     name: 'Mia Chen',
     initials: 'MC',
     avatarStatus: 'ok',
-    subtitle: '20 min ago · on track',
+    subtitle: '20 min ago · 410 m SW',
+    lat: -37.8162,
+    lng: 144.9598,
     badgeVariant: 'fair',
     summaryGroup: 'ok',
   },
@@ -71,7 +82,9 @@ export const DUMMY_MEMBERS = [
     name: "Liam O'Brien",
     initials: 'LO',
     avatarStatus: 'ok',
-    subtitle: '2 min ago · on track',
+    subtitle: '2 min ago · 120 m E',
+    lat: -37.8136,
+    lng: 144.9645,
     badgeVariant: 'good',
     summaryGroup: 'ok',
   },
@@ -80,16 +93,17 @@ export const DUMMY_MEMBERS = [
     name: 'Hana Sato',
     initials: 'HS',
     avatarStatus: 'ok',
-    subtitle: '4 min ago · on track',
+    subtitle: '4 min ago · 180 m S',
+    lat: -37.8152,
+    lng: 144.9631,
     badgeVariant: 'good',
     summaryGroup: 'ok',
   },
 ];
 
-const STALE_CONNECTED_MINUTES = 10;
+const STALE_MINUTES = 10;
 
 const STATUS_PRIORITY = {
-  off_route: 0,
   no_signal: 0,
   weak: 1,
   fair: 2,
@@ -145,8 +159,10 @@ export function GroupDetailScreen({
   onRetry,
   onBack,
   onMemberPress,
+  onPingMember,
 }) {
   const [statusFilter, setStatusFilter] = useState(null);
+  const [selectedMember, setSelectedMember] = useState(null);
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -267,23 +283,24 @@ export function GroupDetailScreen({
             ) : (
               <View style={styles.membersCard}>
                 {visibleMembers.map((member, index) => {
-                  const isStaleConnected =
-                    member.summaryGroup === 'ok' &&
+                  const isStale =
                     !isSelfMember(member) &&
-                    (heartbeat ? member.missedHeartbeats > 0 : getLastSeenMinutes(member) >= STALE_CONNECTED_MINUTES);
+                    (heartbeat
+                      ? member.missedHeartbeats > 0
+                      : getLastSeenMinutes(member) >= STALE_MINUTES);
 
                   return (
                     <MemberListItem
                       key={member.id}
                       name={member.name}
                       initials={member.initials}
-                      avatarStatus={member.avatarStatus}
                       subtitle={member.isLeader ? `Trip leader · ${member.subtitle}` : member.subtitle}
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
-                      stale={isStaleConnected}
+                      stale={isStale}
                       showDivider={index < visibleMembers.length - 1}
                       onPress={onMemberPress ? () => onMemberPress(member) : undefined}
+                      onBadgePress={() => setSelectedMember(member)}
                     />
                   );
                 })}
@@ -291,6 +308,19 @@ export function GroupDetailScreen({
             )}
           </ScrollView>
         )}
+
+      <MemberStatusSheet
+        member={selectedMember}
+        stale={
+          selectedMember
+            ? !isSelfMember(selectedMember) &&
+              getLastSeenMinutes(selectedMember) >= STALE_MINUTES
+            : false
+        }
+        visible={Boolean(selectedMember)}
+        onClose={() => setSelectedMember(null)}
+        onPing={onPingMember}
+      />
     </View>
   );
 }

@@ -1,40 +1,43 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
 import { AvatarWithStatus } from './AvatarWithStatus';
+import { AlertTriangleIcon } from './Icons';
 import { StatusBadge } from './StatusBadge';
 
 export function MemberListItem({
   name,
   initials,
-  avatarStatus = 'ok',
   subtitle,
   badgeVariant = 'good',
   badgeLabel,
   stale = false,
   showDivider = false,
   onPress,
+  onBadgePress,
 }) {
   const rowContent = (
     <View style={styles.row}>
-      <AvatarWithStatus
-        initials={initials}
-        status={avatarStatus}
-        size={42}
-        borderColor={colors.container}
-      />
+      <AvatarWithStatus initials={initials} size={42} />
       <View style={styles.info}>
         <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
           {name}
         </Text>
-        <Text
-          style={[styles.subtitle, stale && styles.subtitleStale]}
-          numberOfLines={1}
-          ellipsizeMode="tail"
-        >
-          {subtitle}
-        </Text>
+        <View style={styles.subtitleRow}>
+          <Text
+            style={[styles.subtitle, stale && styles.subtitleStale]}
+            numberOfLines={1}
+            ellipsizeMode="tail"
+          >
+            {subtitle}
+          </Text>
+          {stale ? <AlertTriangleIcon size={13} color={colors.warn} /> : null}
+        </View>
       </View>
-      <StatusBadge variant={badgeVariant} label={badgeLabel} />
+      <StatusBadge
+        variant={badgeVariant}
+        label={badgeLabel}
+        onPress={onBadgePress}
+      />
     </View>
   );
 
@@ -79,7 +82,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
   },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   subtitle: {
+    flexShrink: 1,
     color: colors.textSecondary,
     fontSize: 13,
   },

@@ -1,0 +1,289 @@
+import { useEffect, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { colors } from '../theme/colors';
+import { AvatarWithStatus } from './AvatarWithStatus';
+import { AlertTriangleIcon, CheckCircleIcon } from './Icons';
+import { StatusBadge } from './StatusBadge';
+
+const STATUS_DESCRIPTIONS = {
+  no_signal: {
+    title: 'No signal',
+    description:
+      'No cellular or mesh signal detected. Last location was recorded before connection dropped.',
+  },
+  weak: {
+    title: 'Weak signal',
+    description:
+      'Intermittent connection. Location updates and check-in pings may be delayed.',
+  },
+  fair: {
+    title: 'Fair signal',
+    description:
+      'Moderate connection. Periodic check-ins and location updates are working.',
+  },
+  good: {
+    title: 'Good signal',
+    description:
+      'Strong connection with reliable live location and check-in updates.',
+  },
+};
+
+function getLocationLabel(member) {
+  if (typeof member?.lat === 'number' && typeof member?.lng === 'number') {
+    const coords = `${member.lat.toFixed(4)}, ${member.lng.toFixed(4)}`;
+    return member.location ? `${member.location} (${coords})` : coords;
+  }
+  if (member?.location) return member.location;
+  const parts = (member?.subtitle ?? '').split('·');
+  return parts.length > 1 ? parts[1].trim() : 'Unknown';
+}
+
+export function MemberStatusSheet({
+  member,
+  stale = false,
+  visible,
+  onClose,
+  onPing,
+}) {
+  const [pingSent, setPingSent] = useState(false);
+
+  useEffect(() => {
+    setPingSent(false);
+  }, [member?.id, visible]);
+
+  if (!member) return null;
+
+  const statusInfo = STATUS_DESCRIPTIONS[member.badgeVariant] ?? STATUS_DESCRIPTIONS.good;
+  const locationLabel = getLocationLabel(member);
+
+  const handlePing = () => {
+    setPingSent(true);
+    onPing?.(member);
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={styles.overlay}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close member details"
+        />
+        <View style={styles.sheet}>
+          <View style={styles.handle} />
+
+          <View style={styles.headerRow}>
+            <AvatarWithStatus initials={member.initials} size={46} />
+            <View style={styles.headerInfo}>
+              <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail">
+                {member.name}
+              </Text>
+              <View style={styles.subtitleRow}>
+                <Text
+                  style={[styles.subtitle, stale && styles.subtitleStale]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {member.subtitle}
+                </Text>
+                {stale ? <AlertTriangleIcon size={13} color={colors.warn} /> : null}
+              </View>
+            </View>
+            <StatusBadge variant={member.badgeVariant} />
+          </View>
+
+          <View style={styles.infoBox}>
+            <Text style={styles.infoTitle}>What {statusInfo.title} means</Text>
+            <Text style={styles.infoBody}>{statusInfo.description}</Text>
+          </View>
+
+          <View style={styles.metaCard}>
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>Last location</Text>
+              <Text style={styles.metaValue}>{locationLabel}</Text>
+            </View>
+            <View style={styles.metaDivider} />
+            <View style={styles.metaRow}>
+              <Text style={styles.metaLabel}>Check-in status</Text>
+              <Text style={[styles.metaValue, stale && styles.subtitleStale]}>
+                {stale ? 'Stale (10+ min ago)' : 'Recent'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.actions}>
+            <Pressable
+              onPress={handlePing}
+              disabled={pingSent}
+              accessibilityRole="button"
+              accessibilityLabel={pingSent ? `Ping sent to ${member.name}` : `Ping ${member.name}`}
+              style={({ pressed }) => [
+                styles.pingButton,
+                pingSent && styles.pingButtonSent,
+                pressed && !pingSent && styles.pressed,
+              ]}
+            >
+              {pingSent ? (
+                <CheckCircleIcon size={18} color={colors.ok} />
+              ) : null}
+              <Text style={[styles.pingText, pingSent && styles.pingTextSent]}>
+                {pingSent ? `Ping sent to ${member.name}` : `Ping ${member.name}`}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.closeText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  backdrop: {
+    flex: 1,
+  },
+  sheet: {
+    backgroundColor: colors.container,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 28,
+    gap: 16,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.borderSubtle,
+    marginBottom: 4,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  headerInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  name: {
+    color: colors.textPrimary,
+    fontSize: 17,
+    fontWeight: '600',
+  },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  subtitle: {
+    flexShrink: 1,
+    color: colors.textSecondary,
+    fontSize: 13,
+  },
+  subtitleStale: {
+    color: colors.warn,
+    fontWeight: '500',
+  },
+  infoBox: {
+    backgroundColor: colors.containerHi,
+    borderRadius: 12,
+    padding: 14,
+    gap: 4,
+  },
+  infoTitle: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  infoBody: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  metaCard: {
+    backgroundColor: colors.containerHi,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+  },
+  metaDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.borderSubtle,
+  },
+  metaLabel: {
+    color: colors.textSecondary,
+    fontSize: 13,
+  },
+  metaValue: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  actions: {
+    gap: 10,
+    marginTop: 4,
+  },
+  pingButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    minHeight: 48,
+    paddingHorizontal: 16,
+  },
+  pingButtonSent: {
+    backgroundColor: colors.navPill,
+  },
+  pingText: {
+    color: colors.surface,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  pingTextSent: {
+    color: colors.textPrimary,
+  },
+  closeButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    minHeight: 44,
+    backgroundColor: colors.containerHi,
+  },
+  closeText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  pressed: {
+    opacity: 0.85,
+  },
+});
