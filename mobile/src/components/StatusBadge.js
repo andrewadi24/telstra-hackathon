@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
 import { NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
 
@@ -7,7 +7,7 @@ const BADGE_CONFIG = {
     label: 'Off route',
     bg: colors.dangerBg,
     fg: colors.white,
-    renderIcon: (fg) => <OffRouteIcon size={13} color={fg} markColor={colors.dangerBg} />,
+    renderIcon: (fg) => <OffRouteIcon size={13} color={fg} />,
   },
   no_signal: {
     label: 'No signal',
@@ -41,9 +41,37 @@ const BADGE_CONFIG = {
   },
 };
 
-export function StatusBadge({ variant = 'good', label, style }) {
+export function StatusBadge({ variant = 'good', label, onPress, style }) {
   const config = BADGE_CONFIG[variant] ?? BADGE_CONFIG.good;
   const displayLabel = label ?? config.label;
+
+  const content = (
+    <>
+      {config.renderIcon(config.fg)}
+      <Text style={[styles.text, { color: config.fg }]} numberOfLines={1}>
+        {displayLabel}
+      </Text>
+    </>
+  );
+
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`${displayLabel}, view status details`}
+        style={({ pressed }) => [
+          styles.badge,
+          { backgroundColor: config.bg },
+          pressed && styles.pressed,
+          style,
+        ]}
+      >
+        {content}
+      </Pressable>
+    );
+  }
 
   return (
     <View
@@ -51,10 +79,7 @@ export function StatusBadge({ variant = 'good', label, style }) {
       accessible
       accessibilityLabel={displayLabel}
     >
-      {config.renderIcon(config.fg)}
-      <Text style={[styles.text, { color: config.fg }]} numberOfLines={1}>
-        {displayLabel}
-      </Text>
+      {content}
     </View>
   );
 }
@@ -68,10 +93,12 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 8,
   },
+  pressed: {
+    opacity: 0.8,
+  },
   text: {
     fontSize: 12,
     fontWeight: '600',
     letterSpacing: 0.1,
   },
 });
-

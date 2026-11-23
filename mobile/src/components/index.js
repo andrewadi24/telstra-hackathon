@@ -11,6 +11,7 @@ export {
   SignalBarsIcon,
 } from './Icons';
 export { MemberListItem } from './MemberListItem';
+export { MemberStatusSheet } from './MemberStatusSheet';
 export { ScreenHeader } from './ScreenHeader';
 export { StatusBadge } from './StatusBadge';
 export { StatusSummaryCard } from './StatusSummaryCard';
