@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Animated,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { colors } from '../theme/colors';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { AlertTriangleIcon, CheckCircleIcon } from './Icons';
@@ -56,6 +67,8 @@ function getHeaderSubtitle(member) {
   return member?.isLeader && timeText ? `Trip leader · ${timeText}` : timeText;
 }
 
+const BACKDROP_OPACITY = 0.62;
+
 export function MemberStatusSheet({
   member,
   stale = false,
@@ -64,10 +77,77 @@ export function MemberStatusSheet({
   onPing,
 }) {
   const [pingSent, setPingSent] = useState(false);
+  const { height: windowHeight } = useWindowDimensions();
+  const translateY = useRef(new Animated.Value(0)).current;
+  const closingRef = useRef(false);
+
+  const animateOpen = useCallback(() => {
+    closingRef.current = false;
+    translateY.setValue(280);
+    Animated.spring(translateY, {
+      toValue: 0,
+      bounciness: 3,
+      speed: 16,
+      useNativeDriver: true,
+    }).start();
+  }, [translateY]);
+
+  const animateClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    Animated.timing(translateY, {
+      toValue: 480,
+      duration: 200,
+      useNativeDriver: true,
+    }).start(() => {
+      closingRef.current = false;
+      onClose?.();
+    });
+  }, [onClose, translateY]);
+
+  const animateCloseRef = useRef(animateClose);
+  animateCloseRef.current = animateClose;
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        gesture.dy > 4 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (_, gesture) => {
+        if (gesture.dy > 0) {
+          translateY.setValue(gesture.dy);
+        }
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy > 90 || gesture.vy > 0.6) {
+          animateCloseRef.current();
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            bounciness: 4,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          bounciness: 4,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
 
   useEffect(() => {
     setPingSent(false);
-  }, [member?.id, visible]);
+    if (visible && Platform.OS === 'web') {
+      animateOpen();
+    }
+  }, [member?.id, visible, animateOpen]);
 
   if (!member) return null;
 
@@ -83,18 +163,33 @@ export function MemberStatusSheet({
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
-      onRequestClose={onClose}
+      animationType="none"
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onShow={animateOpen}
+      onRequestClose={animateClose}
     >
       <View style={styles.overlay}>
         <Pressable
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={animateClose}
           accessibilityRole="button"
           accessibilityLabel="Close member details"
         />
-        <View style={styles.sheet}>
+        <Animated.View
+          style={[
+            styles.sheet,
+            { maxHeight: Math.round(windowHeight * 0.88), transform: [{ translateY }] },
+          ]}
+          {...panResponder.panHandlers}
+        >
           <View style={styles.handle} />
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.sheetScrollContent}
+          >
 
           <View style={styles.headerRow}>
             <AvatarWithStatus initials={member.initials} size={46} />
@@ -158,14 +253,15 @@ export function MemberStatusSheet({
             </Pressable>
 
             <Pressable
-              onPress={onClose}
+              onPress={animateClose}
               accessibilityRole="button"
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
             >
               <Text style={styles.closeText}>Close</Text>
             </Pressable>
           </View>
-        </View>
+          </ScrollView>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -175,7 +271,7 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    backgroundColor: `rgba(0, 0, 0, ${BACKDROP_OPACITY})`,
   },
   backdrop: {
     flex: 1,
@@ -186,8 +282,11 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 28,
+    paddingBottom: Platform.OS === 'ios' ? 36 : 28,
+  },
+  sheetScrollContent: {
     gap: 16,
+    paddingTop: 12,
   },
   handle: {
     alignSelf: 'center',
