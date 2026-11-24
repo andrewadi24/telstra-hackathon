@@ -12,6 +12,7 @@ concurrency:
 
 env:
   VPS_HOST: 31.220.63.39
+  API_DOMAIN: hackathon.justinhadinata.com
   APP_DIR: /opt/telstra-hackathon/backend
 
 jobs:
@@ -60,17 +61,22 @@ jobs:
           set -euo pipefail
           cd "$APP_DIR"
           echo "${GITHUB_REF_NAME}" > VERSION
+          # Caddy needs port 443; a leftover host nginx would block it.
+          if systemctl is-active --quiet nginx; then
+            if [ "\$(id -u)" -eq 0 ]; then systemctl disable --now nginx; else sudo -n systemctl disable --now nginx; fi
+          fi
           docker compose up -d --build --remove-orphans
           docker image prune -f >/dev/null
-          for i in \$(seq 1 15); do
-            curl -fsS http://127.0.0.1/api/health && exit 0
+          # The first start can take a while: Caddy has to obtain the certificate.
+          for i in \$(seq 1 45); do
+            curl -fsS --resolve "$API_DOMAIN:443:127.0.0.1" "https://$API_DOMAIN/api/health" && exit 0
             sleep 2
           done
           echo "Health check failed" >&2
           docker compose ps
-          docker compose logs --tail 50 api
+          docker compose logs --tail 50 api caddy
           exit 1
           EOF
 
       - name: Public health check
-        run: curl -fsS "http://$VPS_HOST/api/health"
+        run: curl -fsS "https://$API_DOMAIN/api/health"

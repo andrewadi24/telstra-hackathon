@@ -78,7 +78,7 @@ python run.py                    # http://localhost:5000/api/health
 pytest                           # run tests
 ```
 
-Or run it exactly as production does, in Docker (nginx on port 80 → gunicorn):
+Or run it exactly as production does, in Docker (Caddy on ports 80/443 → gunicorn):
 
 ```bash
 cd backend
@@ -104,7 +104,7 @@ Releases are triggered by pushing a git tag.
 
 | What | Command | Result |
 |------|---------|--------|
-| Deploy backend to VPS | `git tag backend-v0.1.0 && git push origin backend-v0.1.0` | Tests run, code is synced to `31.220.63.39`, `docker compose up -d --build` rebuilds and restarts the containers, health check at `http://31.220.63.39/api/health` |
+| Deploy backend to VPS | `git tag backend-v0.1.0 && git push origin backend-v0.1.0` | Tests run, code is synced to `31.220.63.39`, `docker compose up -d --build` rebuilds and restarts the containers, health check at `https://hackathon.justinhadinata.com/api/health` |
 | Production app build | `git tag mobile-v0.1.0 && git push origin mobile-v0.1.0` | EAS production build (Android `.aab`) starts on expo.dev |
 
 Bump the version number each time (tags must be unique). The mobile build can

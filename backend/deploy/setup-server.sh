@@ -29,7 +29,7 @@ if systemctl list-unit-files | grep -q '^telstra-backend.service'; then
   $SUDO systemctl daemon-reload
 fi
 if systemctl is-active --quiet nginx 2>/dev/null; then
-  echo "==> Stopping host nginx (nginx now runs in Docker)"
+  echo "==> Stopping host nginx (Caddy in Docker serves ports 80 and 443)"
   $SUDO systemctl disable --now nginx
 fi
 
@@ -51,6 +51,7 @@ fi
 
 if command -v ufw >/dev/null && $SUDO ufw status | grep -q active; then
   $SUDO ufw allow 80/tcp
+  $SUDO ufw allow 443/tcp
 fi
 
 echo "==> Done. Log out and back in once (for the docker group), then push a backend-v* tag to deploy."

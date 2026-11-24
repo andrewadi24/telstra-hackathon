@@ -11,11 +11,11 @@
     "preview": {
       "distribution": "internal",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "http://31.220.63.39" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://hackathon.justinhadinata.com" }
     },
     "production": {
       "autoIncrement": true,
-      "env": { "EXPO_PUBLIC_API_URL": "http://31.220.63.39" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://hackathon.justinhadinata.com" }
     }
   },
   "submit": {

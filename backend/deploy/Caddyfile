@@ -1,0 +1,10 @@
+# Caddy gets and renews the HTTPS certificate for the domain automatically,
+# and redirects http:// to https://.
+hackathon.justinhadinata.com {
+    reverse_proxy api:8000
+}
+
+# Plain HTTP on the IP keeps older app builds (EXPO_PUBLIC_API_URL=http://31.220.63.39) working.
+http://31.220.63.39 {
+    reverse_proxy api:8000
+}

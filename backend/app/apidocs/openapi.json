@@ -7,8 +7,8 @@
   },
   "servers": [
     { "url": "/api", "description": "This server" },
-    { "url": "http://hackathon.justinhadinata.com/api", "description": "VPS (domain). Health: http://hackathon.justinhadinata.com/api/health" },
-    { "url": "http://31.220.63.39/api", "description": "VPS (IP)" }
+    { "url": "https://hackathon.justinhadinata.com/api", "description": "VPS (HTTPS). Health: https://hackathon.justinhadinata.com/api/health" },
+    { "url": "http://31.220.63.39/api", "description": "VPS by IP (plain HTTP)" }
   ],
   "tags": [
     { "name": "Health", "description": "Is the server up?" },
