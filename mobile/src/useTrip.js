@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { defaultClock, startHeartbeatClock } from './heartbeatClock';
-import { api, flushCheckIns, MEMBER_ID, oldestQueuedAt, queueCheckIn } from './tripClient';
+import { api, flushCheckIns, oldestQueuedAt, queueCheckIn } from './tripClient';
 
 const MINUTE = 60_000;
-const clockKey = 'trip:heartbeat-clock';
 
-export function useTrip() {
+export function useTrip(groupId, memberId, legacyDemoMember) {
+  const context = useMemo(() => ({ groupId, memberId, legacyDemoMember }), [groupId, memberId, legacyDemoMember]);
+  const clockKey = legacyDemoMember ? 'trip:heartbeat-clock' : `trip:group:${groupId}:heartbeat-clock:${memberId}`;
   const [group, setGroup] = useState(null);
   const [error, setError] = useState(null);
   const location = useRef(null);
@@ -21,6 +22,7 @@ export function useTrip() {
   const timer = useRef(null);
   const schedule = useRef(defaultClock);
   const scheduleRevision = useRef(0);
+  const running = useRef(false);
 
   const syncHeartbeat = useCallback((heartbeat, started) => {
     const { anchorAt, intervalMs, graceMs, serverNow } = heartbeat;
@@ -33,7 +35,7 @@ export function useTrip() {
         Math.abs(updated.offset - previous.offset) > 1000) {
       AsyncStorage.setItem(clockKey, JSON.stringify(updated)).catch(() => {});
     }
-  }, []);
+  }, [clockKey]);
 
   const refresh = useCallback(async () => {
     if (busy.current) return;
@@ -41,10 +43,11 @@ export function useTrip() {
     const revision = scheduleRevision.current;
     try {
       const started = Date.now();
-      const data = await api('/group');
+      const data = await api('/group', undefined, 'GET', context);
       // A poll started before a successful edit can still carry the old schedule.
       if (mounted.current && revision === scheduleRevision.current) {
-        if (data.heartbeat) syncHeartbeat(data.heartbeat, started);
+        running.current = data.startedAt != null;
+        if (data.heartbeat && running.current) syncHeartbeat(data.heartbeat, started);
         setGroup(data);
         setError(null);
       }
@@ -55,34 +58,45 @@ export function useTrip() {
     } finally {
       busy.current = false;
     }
-  }, [syncHeartbeat]);
+  }, [context, groupId, syncHeartbeat]);
 
   const changeInterval = useCallback(async intervalMinutes => {
     const started = Date.now();
-    const heartbeat = await api('/group/heartbeat', { memberId: MEMBER_ID, intervalMinutes }, 'PUT');
+    const heartbeat = await api('/group/heartbeat', { memberId, intervalMinutes }, 'PUT', context);
     if (mounted.current) {
       scheduleRevision.current += 1;
-      syncHeartbeat(heartbeat, started);
+      if (running.current) syncHeartbeat(heartbeat, started);
       setGroup(previous => ({ ...previous, heartbeat }));
       setError(null);
     }
-  }, [syncHeartbeat]);
+  }, [context, memberId, syncHeartbeat]);
+
+  const startTrip = useCallback(async () => {
+    const result = await api(`/groups/${groupId}/start`, { memberId }, 'POST', context);
+    if (mounted.current) {
+      scheduleRevision.current += 1;
+      setGroup(previous => previous ? { ...previous, startedAt: result.startedAt } : previous);
+      await refresh();
+    }
+  }, [context, groupId, memberId, refresh]);
 
   const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
+    if (!mounted.current) return;
     try {
       const fix = location.current;
       const fresh = fix && Date.now() - fix.observedAt < 2 * MINUTE;
       const position = fresh ? { ...fix, observedAt: fix.observedAt + schedule.current.offset } : null;
-      await queueCheckIn(position, observedAt, heartbeatAt);
+      await queueCheckIn(position, observedAt, heartbeatAt, context, () => mounted.current);
     } catch {
       if (mounted.current) setError('Unable to save the check-in on this phone.');
       return;
     }
+    if (!mounted.current) return;
     try {
-      await flushCheckIns();
+      await flushCheckIns(context);
       nudgedOffline.current = false;
     } catch {
-      const oldest = await oldestQueuedAt().catch(() => null);
+      const oldest = await oldestQueuedAt(context).catch(() => null);
       if (oldest && observedAt - oldest >= schedule.current.intervalMs && !nudgedOffline.current
           && mounted.current && AppState.currentState === 'active') {
         nudgedOffline.current = true;
@@ -90,7 +104,7 @@ export function useTrip() {
       }
     }
     await refresh();
-  }, [refresh]);
+  }, [context, refresh]);
 
   useEffect(() => {
     mounted.current = true;
@@ -111,13 +125,14 @@ export function useTrip() {
     const foreground = () => AppState.currentState === 'active';
     timer.current = startHeartbeatClock((slot, now) => {
       refresh();
-      checkIn(slot, now);
+      if (running.current) checkIn(slot, now);
     }, foreground);
     if (schedule.current !== defaultClock) timer.current.sync(schedule.current);
     AsyncStorage.getItem(clockKey).then(raw => {
       if (!stopped && raw && schedule.current === defaultClock) {
         const cached = JSON.parse(raw);
         if (cached.intervalMs > 0 && Number.isFinite(cached.offset)) {
+          running.current = true;
           schedule.current = cached;
           timer.current.sync(cached);
         }
@@ -126,12 +141,12 @@ export function useTrip() {
     refresh();
     const poll = setInterval(() => { if (foreground()) refresh(); }, 10_000);
     const network = NetInfo.addEventListener(state => {
-      if (state.isConnected) flushCheckIns().then(refresh).catch(() => {});
+      if (state.isConnected) flushCheckIns(context).then(refresh).catch(() => {});
     });
     const state = AppState.addEventListener('change', next => {
       if (next === 'active') {
         timer.current.resume();
-        flushCheckIns().catch(() => {});
+        flushCheckIns(context).catch(() => {});
         refresh();
       }
     });
@@ -144,7 +159,7 @@ export function useTrip() {
       network();
       state.remove();
     };
-  }, [checkIn, refresh]);
+  }, [checkIn, clockKey, context, refresh]);
 
   const openMember = useCallback(member => {
     if (showing.current) return;
@@ -153,13 +168,13 @@ export function useTrip() {
     const details = [member.reason, stage?.stage === 'family_sms' && `Family SMS (${stage.delivery})`,
       stage?.message, owner && `Follow-up claimed by ${owner.name}.`];
     const buttons = [{ text: 'Close', onPress: () => { showing.current = false; } }];
-    if (member.id === MEMBER_ID && stage) {
+    if (member.id === memberId && stage) {
       buttons.push({ text: 'Check in', onPress: () => { showing.current = false; checkIn(); } });
     } else if (stage && stage.stage !== 'nudge' && !owner) {
       buttons.push({ text: 'Claim follow-up', onPress: async () => {
         showing.current = false;
         try {
-          await api(`/incidents/${member.incidentId}/claim`, { memberId: MEMBER_ID });
+          await api(`/incidents/${member.incidentId}/claim`, { memberId }, 'POST', context);
         } catch (e) {
           Alert.alert('Unable to claim alert', e.message);
         }
@@ -170,13 +185,13 @@ export function useTrip() {
     Alert.alert(member.name, details.filter(Boolean).join('\n\n'), buttons, {
       cancelable: true, onDismiss: () => { showing.current = false; },
     });
-  }, [group, checkIn, refresh]);
+  }, [group, checkIn, context, memberId, refresh]);
 
   useEffect(() => {
     if (showing.current || error || AppState.currentState !== 'active') return;
     for (const member of group?.members || []) {
       const event = member.alerts.at(-1);
-      if (!event || (event.stage === 'nudge' && member.id !== MEMBER_ID)) continue;
+      if (!event || (event.stage === 'nudge' && member.id !== memberId)) continue;
       const key = `${member.incidentId}:${event.stage}`;
       if (!delivered.current.has(key)) {
         delivered.current.add(key);
@@ -184,15 +199,17 @@ export function useTrip() {
         break;
       }
     }
-  }, [group, error, openMember]);
+  }, [group, error, memberId, openMember]);
 
   return {
     heartbeat: group?.heartbeat,
-    onChangeInterval: group?.leaderId === MEMBER_ID ? changeInterval : undefined,
+    groupId, joinCode: group?.joinCode, startedAt: group?.startedAt,
+    onStartTrip: groupId && group?.startedAt === null && group?.leaderId === memberId ? startTrip : undefined,
+    onChangeInterval: group?.leaderId === memberId ? changeInterval : undefined,
     groupName: group?.groupName, loading: !group && !error, error, onRetry: refresh,
     members: (group?.members || []).map(m => ({
-      ...m, isSelf: m.id === MEMBER_ID, isLeader: m.id === group.leaderId,
-      name: m.id === MEMBER_ID ? `${m.name} (you)` : m.name,
+      ...m, isSelf: m.id === memberId, isLeader: m.id === group.leaderId,
+      name: m.id === memberId ? `${m.name} (you)` : m.name,
     })),
     onMemberPress: openMember,
   };

@@ -4,7 +4,7 @@ import { colors } from '../theme/colors';
 
 const presets = [1, 5, 10, 15];
 
-export function HeartbeatIntervalSelector({ heartbeat, onChangeInterval }) {
+export function HeartbeatIntervalSelector({ heartbeat, onChangeInterval, started = true }) {
   const minutes = heartbeat.intervalMs / 60_000;
   const next = new Date(heartbeat.nextAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const [draft, setDraft] = useState(null);
@@ -38,7 +38,7 @@ export function HeartbeatIntervalSelector({ heartbeat, onChangeInterval }) {
       <View style={styles.header}>
         <View style={styles.description}>
           <Text style={styles.heading}>Heartbeat · every {minutes} min</Text>
-          <Text style={styles.detail}>Next heartbeat at {next}</Text>
+          <Text style={styles.detail}>{started ? `Next heartbeat at ${next}` : 'Starts with the trip'}</Text>
         </View>
         {onChangeInterval && !editing ? (
           <Pressable accessibilityRole="button" onPress={() => updateDraft(String(minutes))} style={styles.action}>

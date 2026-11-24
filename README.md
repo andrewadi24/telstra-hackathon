@@ -18,10 +18,13 @@ npm install
 npm start          # then scan the QR code with Expo Go, or press a / i
 ```
 
-The API URL comes from `EXPO_PUBLIC_API_URL`. For local dev on a phone, create
-`mobile/.env` with your computer's LAN IP, e.g.
-`EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`. Production builds use the VPS
-(set in `mobile/eas.json`).
+Start Flask using the backend instructions below. In Expo Go, the app calls
+Flask directly on port `5000` of the computer serving Expo. Connect the phone
+and computer to the same Wi-Fi, then scan Expo's QR code.
+
+To use a different backend address, set `EXPO_PUBLIC_API_URL` in `mobile/.env`,
+for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`.
+Production builds use the VPS configured in `mobile/eas.json`.
 
 ## Backend (Flask)
 
@@ -30,13 +33,33 @@ member samples on the same server-clock boundaries and queues the sample if offl
 The Groups screen shows the current interval and next heartbeat, and refreshes member results as they arrive.
 Flask allows 30 seconds for delivery before marking a scheduled heartbeat missed.
 Andrew is the demo trip leader and the default Expo member (ID `4`). The app opens
-on the group's member list. At the top, tap **Edit interval** beside **Heartbeat**,
+the default group while it exists. At the top, tap **Edit interval** beside **Heartbeat**,
 choose a preset or enter 1–1440 whole minutes, then tap **Save**. The back arrow
 opens the **Groups** list. Tap the group name to return to its members.
 The setting is stored with the trip. Other members see it on their next group refresh.
-To try the member view, run a separate Expo session with `EXPO_PUBLIC_MEMBER_ID=3` (Josh).
+To try the seeded member view, run a separate Expo session with `EXPO_PUBLIC_MEMBER_ID=3`.
 The demo API checks the supplied member ID when handling `PUT /api/group/heartbeat`,
 for example `{"memberId":"4","intervalMinutes":2}`. The demo has no sign-in.
+
+To create a group, open **Groups** using the back arrow or the bottom tab, then
+tap **Create group** and enter your name and a group name. Share the eight-character
+code shown in the group with the other hikers. They can tap **Join group**, enter
+their name and the code, and open the group. The creator can tap **Start trip**
+on its member screen. Members can join a trip after it starts. Each group has its
+own heartbeat interval, members and alerts. Joined groups are saved on the phone.
+The leader can select **Delete group** on its member screen and confirm to
+permanently remove the group and its trip history for everyone.
+The seeded default group has its own join code and supports the same leader
+actions. Startup adopts existing demo trip data and respects any prior deletion.
+
+The new API actions are `POST /api/groups` with `memberId`, `name`, `groupName`
+and an optional unique `requestId`, `POST /api/groups/join` with `memberId`,
+`name` and `joinCode`, and `POST /api/groups/<group_id>/start` with the leader's
+`memberId`. `DELETE /api/groups/<group_id>` takes the leader's `memberId` in
+the JSON body. `GET /api/groups?memberId=<id>` lists a member's groups. The app
+generates and stores a demo member ID on the phone. Group-specific monitoring
+requests include `X-Trip-Group-Id` and `X-Trip-Member-Id` headers. This prototype
+does not authenticate member IDs or group codes.
 
 To assess phone GPS against a real trip area, set `TRIP_AREA` in `backend/.env`
 to `latitude,longitude,radius_in_metres` and restart Flask. A fresh fix whose

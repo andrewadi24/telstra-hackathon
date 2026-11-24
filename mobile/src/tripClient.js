@@ -5,20 +5,27 @@ import { API_URL } from './config';
 
 // Each Expo session represents one member of the shared demonstration trip.
 export const MEMBER_ID = process.env.EXPO_PUBLIC_MEMBER_ID || '4';
-const QUEUE_PREFIX = `trip:check-in:${MEMBER_ID}:`;
-
-function isMemberCheckIn(key) {
-  return key.startsWith(QUEUE_PREFIX) ||
-    (key.startsWith('trip:check-in:') && key.includes(`:${MEMBER_ID}:`));
+function queuePrefix({ groupId, memberId, legacyDemoMember }) {
+  return legacyDemoMember
+    ? `trip:check-in:${memberId}:`
+    : `trip:group:${groupId}:check-in:${memberId}:`;
 }
 
-export async function api(path, body, method = body ? 'POST' : 'GET') {
+function isMemberCheckIn(key, context) {
+  if (key.startsWith(queuePrefix(context))) return true;
+  return context.legacyDemoMember && key.startsWith('trip:check-in:') && key.includes(`:${context.memberId}:`);
+}
+
+export async function api(path, body, method = body ? 'POST' : 'GET', context) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const response = await fetch(`${API_URL}/api${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(context?.groupId ? { 'X-Trip-Group-Id': context.groupId, 'X-Trip-Member-Id': context.memberId } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
@@ -30,9 +37,11 @@ export async function api(path, body, method = body ? 'POST' : 'GET') {
   }
 }
 
-export async function queueCheckIn(location, observedAt, heartbeatAt) {
+export async function queueCheckIn(location, observedAt, heartbeatAt, context, canSave) {
   // A restart or a clock correction can revisit a boundary. Keep the original sample.
-  const marker = `trip:last-heartbeat:${MEMBER_ID}`;
+  const marker = context.legacyDemoMember
+    ? `trip:last-heartbeat:${context.memberId}`
+    : `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
   if (heartbeatAt != null && Number(await AsyncStorage.getItem(marker)) >= heartbeatAt) return;
   const [network, battery] = await Promise.all([
     NetInfo.fetch().catch(() => null),
@@ -53,33 +62,45 @@ export async function queueCheckIn(location, observedAt, heartbeatAt) {
     strengthPercent: Number.isFinite(strength) && strength >= 0 ? strength : null,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
   };
-  const record = [QUEUE_PREFIX + id, JSON.stringify(sample)];
+  if (canSave && !canSave()) return;
+  const record = [queuePrefix(context) + id, JSON.stringify(sample)];
   if (heartbeatAt == null) await AsyncStorage.setItem(...record);
   else await AsyncStorage.multiSet([record, [marker, String(heartbeatAt)]]);
 }
 
-let flushing;
-export async function oldestQueuedAt() {
-  const keys = (await AsyncStorage.getAllKeys()).filter(isMemberCheckIn);
+export async function discardGroupData(groups) {
+  const prefixes = groups.map(group => `trip:group:${group.id}:`);
+  const removedDefault = groups.some(group => group.isDefault);
+  if (removedDefault) prefixes.push('trip:check-in:', 'trip:last-heartbeat:');
+  const keys = (await AsyncStorage.getAllKeys()).filter(key =>
+    prefixes.some(prefix => key.startsWith(prefix)) || (removedDefault && key === 'trip:heartbeat-clock')
+  );
+  if (keys.length) await AsyncStorage.multiRemove(keys);
+}
+
+const flushing = new Map();
+export async function oldestQueuedAt(context) {
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => isMemberCheckIn(key, context));
   const times = keys.map(key => Number(key.slice(key.lastIndexOf(':') + 1).split('-')[0]));
   return times.length ? Math.min(...times) : null;
 }
 
-export function flushCheckIns() {
-  if (!flushing) {
-    flushing = sendPending().finally(() => { flushing = null; });
+export function flushCheckIns(context) {
+  const key = queuePrefix(context);
+  if (!flushing.has(key)) {
+    flushing.set(key, sendPending(context).finally(() => { flushing.delete(key); }));
   }
-  return flushing;
+  return flushing.get(key);
 }
 
-async function sendPending() {
-  const keys = (await AsyncStorage.getAllKeys()).filter(isMemberCheckIn)
+async function sendPending(context) {
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => isMemberCheckIn(key, context))
     .sort((a, b) => a.slice(a.lastIndexOf(':') + 1).localeCompare(b.slice(b.lastIndexOf(':') + 1)));
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
     const sample = JSON.parse(value);
-    const receipt = await api(`/members/${MEMBER_ID}/check-ins`, sample);
+    const receipt = await api(`/members/${context.memberId}/check-ins`, sample, 'POST', context);
     if (!receipt.accepted || receipt.id !== sample.id) throw new Error('Missing check-in receipt');
     await AsyncStorage.removeItem(key);
   }

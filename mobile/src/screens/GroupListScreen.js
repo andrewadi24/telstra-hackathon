@@ -1,32 +1,122 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { GroupsIcon, ScreenHeader } from '../components';
 import { colors } from '../theme/colors';
 
-export function GroupListScreen({ groupName = 'Group Name', memberCount, onOpenGroup }) {
+export function randomId() {
+  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+}
+
+export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready }) {
+  const [form, setForm] = useState(null);
+  const [name, setName] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [code, setCode] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(null);
+
+  async function submit() {
+    if (saving) return;
+    if (!name.trim() || (form === 'create' ? !groupName.trim() : !code.trim())) {
+      setError('Complete both fields.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      if (form === 'create') {
+        const key = `${name.trim()}\n${groupName.trim()}`;
+        if (!pending.current || pending.current.key !== key) pending.current = { key, id: randomId() };
+        await onCreate(name.trim(), groupName.trim(), pending.current.id);
+        pending.current = null;
+      } else {
+        await onJoin(name.trim(), code.trim().toUpperCase());
+      }
+      setForm(null);
+    } catch (cause) {
+      setError(cause.message || 'Unable to reach the trip server.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function chooseForm(next) {
+    setError('');
+    setForm(next);
+  }
+
   return (
-    <View>
+    <View style={styles.root}>
       <ScreenHeader title="Groups" />
-      <Pressable accessibilityRole="button" accessibilityHint="Opens the group member list"
-        onPress={onOpenGroup} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-        <GroupsIcon color={colors.primary} />
-        <View style={styles.info}>
-          <Text style={styles.name}>{groupName}</Text>
-          {memberCount != null && (
-            <Text style={styles.count}>{memberCount} {memberCount === 1 ? 'member' : 'members'}</Text>
-          )}
-        </View>
-        <MaterialIcons name="chevron-right" size={24} color={colors.textSecondary} accessible={false} />
-      </Pressable>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {groups.map(group => (
+          <Pressable key={group.id} accessibilityRole="button" onPress={() => onOpenGroup(group.id)}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <GroupsIcon color={colors.primary} />
+            <View style={styles.info}>
+              <Text style={styles.name}>{group.name}</Text>
+              <Text style={styles.detail}>Code {group.joinCode} · {group.startedAt == null ? 'Waiting to start' : 'Trip started'}</Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={24} color={colors.textSecondary} />
+          </Pressable>
+        ))}
+        {!form ? (
+          <View style={styles.buttons}>
+            <Pressable accessibilityRole="button" disabled={!ready} onPress={() => chooseForm('create')} style={styles.button}>
+              <Text style={styles.buttonText}>Create group</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={!ready} onPress={() => chooseForm('join')} style={styles.button}>
+              <Text style={styles.buttonText}>Join group</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.form}>
+            <Text style={styles.name}>{form === 'create' ? 'Create group' : 'Join group'}</Text>
+            <Text style={styles.detail}>Your name</Text>
+            <TextInput accessibilityLabel="Your name" value={name} onChangeText={setName} maxLength={80}
+              placeholder="Your name" placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
+            <Text style={styles.detail}>{form === 'create' ? 'Group name' : 'Group code'}</Text>
+            {form === 'create' ? (
+              <TextInput accessibilityLabel="Group name" value={groupName} onChangeText={setGroupName} maxLength={80}
+                placeholder="Group name" placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
+            ) : (
+              <TextInput accessibilityLabel="Group code" value={code} onChangeText={setCode} maxLength={8}
+                autoCapitalize="characters" autoCorrect={false} placeholder="8-character code"
+                placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
+            )}
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            <View style={styles.buttons}>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={() => chooseForm(null)} style={styles.button}>
+                <Text style={styles.buttonText}>Cancel</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" disabled={saving} onPress={submit} style={styles.button}>
+                <Text style={styles.buttonText}>{saving ? 'Saving…' : form === 'create' ? 'Create' : 'Join'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16,
-    padding: 16, borderRadius: 16, backgroundColor: colors.container },
+  root: { flex: 1 },
+  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16,
+    borderRadius: 16, backgroundColor: colors.container },
   pressed: { backgroundColor: colors.containerHi },
   info: { flex: 1, gap: 4 },
   name: { color: colors.textPrimary, fontSize: 16, fontWeight: '600' },
-  count: { color: colors.textSecondary, fontSize: 13 },
+  detail: { color: colors.textSecondary, fontSize: 13 },
+  buttons: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  button: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 12, backgroundColor: colors.navPill, borderRadius: 12 },
+  buttonText: { color: colors.textPrimary, fontSize: 14, fontWeight: '600' },
+  form: { padding: 16, gap: 10, borderRadius: 16, backgroundColor: colors.container },
+  input: { color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 8,
+    borderWidth: 1, borderColor: colors.borderSubtle, minHeight: 44, paddingHorizontal: 12 },
+  error: { color: colors.danger, fontSize: 13 },
 });

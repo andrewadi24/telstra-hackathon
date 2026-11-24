@@ -5,7 +5,7 @@ import pytest
 
 from app import create_app
 from app.config import TestConfig
-from app.trip_store import MINUTE
+from app.trip_store import DEMO_GROUP_ID, LEADER_ID, MINUTE, ROSTER
 
 
 @pytest.fixture
@@ -65,7 +65,7 @@ def test_offline_replay_restart_and_resolution(trip):
     client.post("/api/webhooks/telstra_loss_of_connectivity", json=loss)
     sample(client, "delayed", old + 2 * MINUTE)
     assert member(client, "4")["incidentId"] is None
-    with app.extensions["trip_store"].transaction() as q:
+    with app.extensions["trip_store"].transaction(DEMO_GROUP_ID) as q:
         count = q("SELECT count(*) AS n FROM hike_checkins").fetchone()["n"]
         assert count == 3
     class Restart(TestConfig):
@@ -96,7 +96,7 @@ def test_alert_stages_atomic_claim_and_recovery(trip):
         state = member(client, "1")
         assert state["claimedBy"] == owner
         assert [e["stage"] for e in state["alerts"]] == ["nudge", "group", "family_sms", "guidance"]
-    with app.extensions["trip_store"].transaction() as q:
+    with app.extensions["trip_store"].transaction(DEMO_GROUP_ID) as q:
         assert q("SELECT count(*) AS n FROM hike_alerts WHERE incident=?",
                  (sam["incidentId"],)).fetchone()["n"] == 4
     sample(client, "recovered", time[0], member_id="1")
@@ -155,7 +155,7 @@ def test_family_sms_is_simulated_by_default_and_sent_once_when_configured(trip, 
     dispatch(store, config)
     send.assert_called_once()
     assert send.call_args.kwargs["data"]["To"] == "demo-family"
-    assert "Sam Lee" in send.call_args.kwargs["data"]["Body"]
+    assert ROSTER[0][1] in send.call_args.kwargs["data"]["Body"]
     history = client.get(f"/api/incidents/{incident}/alerts").json
     assert history[-1]["delivery"] == "accepted"
 
@@ -164,7 +164,7 @@ def test_only_andrew_can_set_the_trip_interval(trip):
     app, leader, _ = trip
     follower = app.test_client()
     group = follower.get("/api/group").json
-    assert group["leaderId"] == next(m["id"] for m in group["members"] if m["name"] == "Andrew")
+    assert group["leaderId"] == LEADER_ID
     endpoint = "/api/group/heartbeat"
     for identity in ({}, {"memberId": "3"}, {"memberId": "unknown"}):
         response = follower.put(endpoint, json={**identity, "intervalMinutes": 1})

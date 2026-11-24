@@ -162,6 +162,11 @@ export function sortMembers(members) {
 
 export function GroupDetailScreen({
   groupName = 'Group Name',
+  groupId,
+  joinCode,
+  startedAt,
+  onStartTrip,
+  onDeleteGroup,
   heartbeat,
   onChangeInterval,
   members = DUMMY_MEMBERS,
@@ -174,6 +179,37 @@ export function GroupDetailScreen({
 }) {
   const [statusFilter, setStatusFilter] = useState(null);
   const [selectedMember, setSelectedMember] = useState(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  async function startTrip() {
+    if (starting) return;
+    setStarting(true);
+    setStartError('');
+    try {
+      await onStartTrip();
+    } catch (cause) {
+      setStartError(cause.message || 'Unable to start the trip.');
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function deleteGroup() {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await onDeleteGroup();
+    } catch (cause) {
+      setDeleteError(cause.message || 'Unable to delete the group.');
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -229,7 +265,50 @@ export function GroupDetailScreen({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {heartbeat && <HeartbeatIntervalSelector heartbeat={heartbeat} onChangeInterval={onChangeInterval} />}
+            {groupId && (
+              <View style={styles.tripCard}>
+                <Text style={styles.tripText}>Group code  {joinCode}</Text>
+                <Text style={styles.tripDetail}>
+                  {startedAt == null ? 'Waiting for the leader to start the trip' : 'Trip started'}
+                </Text>
+                {onStartTrip && (
+                  <Pressable accessibilityRole="button" disabled={starting || confirmDelete} onPress={startTrip}
+                    style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}>
+                    <Text style={styles.actionButtonText}>{starting ? 'Starting…' : 'Start trip'}</Text>
+                  </Pressable>
+                )}
+                {startError ? <Text style={styles.tripError}>{startError}</Text> : null}
+                {onDeleteGroup && (
+                  confirmDelete ? (
+                    <View style={styles.deleteConfirmation}>
+                      <Text style={styles.tripDetail}>
+                        This ends monitoring and permanently removes {groupName}, its check-ins and alerts for everyone.
+                      </Text>
+                      {deleteError ? (
+                        <Text accessibilityLiveRegion="polite" style={styles.tripError}>{deleteError}</Text>
+                      ) : null}
+                      <View style={styles.deleteActions}>
+                        <Pressable accessibilityRole="button" disabled={deleting}
+                          style={styles.startButton} onPress={() => setConfirmDelete(false)}>
+                          <Text style={styles.actionButtonText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="button" disabled={deleting}
+                          style={[styles.startButton, styles.deleteButton]} onPress={deleteGroup}>
+                          <Text style={styles.actionButtonText}>{deleting ? 'Deleting…' : 'Delete permanently'}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable accessibilityRole="button" disabled={starting} style={styles.deleteLink}
+                      onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>
+                      <Text style={styles.deleteText}>Delete group</Text>
+                    </Pressable>
+                  )
+                )}
+              </View>
+            )}
+            {heartbeat && <HeartbeatIntervalSelector heartbeat={heartbeat} onChangeInterval={onChangeInterval}
+              started={!groupId || startedAt != null} />}
             <Text style={styles.sectionLabel}>Status</Text>
             <View style={styles.summaryRow}>
               <StatusSummaryCard
@@ -354,6 +433,30 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     marginBottom: 12,
+  },
+  tripCard: {
+    backgroundColor: colors.container,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+    gap: 6,
+  },
+  tripText: { color: colors.textPrimary, fontSize: 14, fontWeight: '600' },
+  tripDetail: { color: colors.textSecondary, fontSize: 13 },
+  tripError: { color: colors.danger, fontSize: 13 },
+  deleteLink: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },
+  deleteText: { color: colors.danger, fontSize: 14, fontWeight: '600' },
+  deleteConfirmation: { gap: 8, marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderColor: colors.borderSubtle },
+  deleteActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  deleteButton: { backgroundColor: colors.dangerBg },
+  startButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.navPill,
+    paddingHorizontal: 16,
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 10,
+    marginTop: 4,
   },
   summaryRow: {
     flexDirection: 'row',

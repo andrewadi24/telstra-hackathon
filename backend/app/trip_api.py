@@ -1,6 +1,8 @@
 import json
 import math
+import re
 import threading
+import uuid
 from tempfile import TemporaryDirectory
 
 from flask import Blueprint, current_app, jsonify, request
@@ -9,7 +11,8 @@ from werkzeug.exceptions import BadGateway, BadRequest, Conflict, Forbidden, Not
 from . import family_sms, telstra_sandbox
 from .heartbeat import Heartbeat
 from .monitoring import evaluate
-from .trip_store import LEADER_ID, MINUTE, TripStore, clock
+from .telstra_mock import initial_evidence
+from .trip_store import DEMO_GROUP_ID, DEMO_MEMBER_IDS, GroupNotFound, MINUTE, TripStore, clock, new_join_code
 
 trip = Blueprint("trip", __name__)
 
@@ -31,8 +34,14 @@ def setup_monitoring(app):
                 timer.wait(15)
                 try:
                     with store.transaction() as q:
-                        evaluate(q, now(), app.config.get("TRIP_AREA"))
-                    family_sms.dispatch(store, app.config)
+                        groups = q("SELECT id FROM hike_groups WHERE started_at IS NOT NULL").fetchall()
+                    for group in groups:
+                        try:
+                            with store.transaction(group["id"]) as q:
+                                evaluate(q, now(), app.config.get("TRIP_AREA"))
+                            family_sms.dispatch(store, app.config, group["id"])
+                        except GroupNotFound:
+                            continue  # The leader deleted the group during this sweep.
                 except Exception:
                     app.logger.exception("Could not advance trip alerts")
         threading.Thread(target=run_timer, name="trip-alerts", daemon=True).start()
@@ -46,6 +55,11 @@ def setup_monitoring(app):
 @trip.errorhandler(ServiceUnavailable)
 def error_response(error):
     return jsonify(error=error.description), error.code
+
+
+@trip.errorhandler(GroupNotFound)
+def missing_group(_error):
+    return error_response(NotFound("Unknown group."))
 
 
 def body():
@@ -63,7 +77,178 @@ def member_row(q, member_id):
 
 
 def transaction():
-    return current_app.extensions["trip_store"].transaction()
+    group_id = request.headers.get("X-Trip-Group-Id") or DEMO_GROUP_ID
+    return current_app.extensions["trip_store"].transaction(group_id)
+
+
+def selected_group():
+    explicit_group_id = request.headers.get("X-Trip-Group-Id")
+    group_id = explicit_group_id or DEMO_GROUP_ID
+    if not re.fullmatch(r"[0-9a-f]{32}", group_id):
+        raise BadRequest("Invalid group ID.")
+    store = current_app.extensions["trip_store"]
+    with store.transaction() as q:
+        row = q("SELECT * FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+        if not row:
+            raise NotFound("Unknown group.")
+        if explicit_group_id:
+            member_id = request.headers.get("X-Trip-Member-Id")
+            membership = q("SELECT member_id FROM hike_group_memberships WHERE group_id=? AND member_id=?",
+                           (group_id, member_id)).fetchone()
+            if not membership:
+                raise Forbidden("Join this group first.")
+    return dict(row)
+
+
+@trip.before_request
+def check_selected_group():
+    if request.headers.get("X-Trip-Group-Id") and request.endpoint != "trip.delete_group":
+        group = selected_group()
+        if group["started_at"] is None and request.endpoint in {
+            "trip.check_in", "trip.loss", "trip.mock_signals", "trip.sandbox_signals", "trip.claim",
+        }:
+            raise Conflict("The trip has not started yet.")
+
+
+def group_summary(row):
+    return {"id": row["id"], "name": row["name"], "joinCode": row["join_code"],
+            "leaderId": row["leader_id"], "startedAt": row["started_at"],
+            "isDefault": row["id"] == DEMO_GROUP_ID}
+
+
+def identity(data):
+    member_id = data.get("memberId")
+    name = data.get("name")
+    if not isinstance(member_id, str) or not re.fullmatch(r"[0-9a-f]{32}", member_id):
+        raise BadRequest("A valid member ID is required.")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+        raise BadRequest("Enter a name between 1 and 80 characters.")
+    return member_id, name.strip()
+
+
+def add_group_member(q, group_id, member_id, name, now):
+    existing = q("SELECT member_id FROM hike_group_memberships WHERE group_id=? AND member_id=?",
+                 (group_id, member_id)).fetchone()
+    if existing:
+        return
+    scoped = TripStore.group_query(q, group_id)
+    initials = "".join(part[0].upper() for part in name.split()[:2])
+    sample = {"signal": "unknown", "signalLabel": "Waiting for check-in",
+              "battery": None, "location": None, "source": "waiting"}
+    scoped("INSERT INTO hike_members (id,name,initials,seen,sample,evidence,lost) VALUES (?,?,?,?,?,?,?)",
+           (member_id, name, initials, now, json.dumps(sample),
+            json.dumps(initial_evidence(member_id, now)), None))
+    q("INSERT INTO hike_group_memberships (group_id,member_id) VALUES (?,?)", (group_id, member_id))
+
+
+@trip.get("/groups")
+def list_groups():
+    member_id = request.args.get("memberId", "")
+    if member_id not in DEMO_MEMBER_IDS and not re.fullmatch(r"[0-9a-f]{32}", member_id):
+        raise BadRequest("A valid member ID is required.")
+    demo_member_id = request.args.get("demoMemberId")
+    with current_app.extensions["trip_store"].transaction() as q:
+        rows = q("""SELECT g.* FROM hike_groups g
+                    JOIN hike_group_memberships m ON m.group_id=g.id
+                    WHERE m.member_id=? ORDER BY g.name,g.id""", (member_id,)).fetchall()
+        groups = [group_summary(row) for row in rows]
+        if demo_member_id in DEMO_MEMBER_IDS and not any(group["isDefault"] for group in groups):
+            demo = q("""SELECT g.* FROM hike_groups g
+                        JOIN hike_group_memberships m ON m.group_id=g.id
+                        WHERE g.id=? AND m.member_id=?""", (DEMO_GROUP_ID, demo_member_id)).fetchone()
+            if demo:
+                groups.insert(0, {**group_summary(demo), "memberId": demo_member_id})
+    return jsonify(groups=groups)
+
+
+@trip.post("/groups")
+def create_group():
+    data = body()
+    member_id, name = identity(data)
+    group_name = data.get("groupName")
+    if not isinstance(group_name, str) or not 1 <= len(group_name.strip()) <= 80:
+        raise BadRequest("Enter a group name between 1 and 80 characters.")
+    group_id = data.get("requestId") or uuid.uuid4().hex
+    if not isinstance(group_id, str) or not re.fullmatch(r"[0-9a-f]{32}", group_id):
+        raise BadRequest("Invalid request ID.")
+    store = current_app.extensions["trip_store"]
+    with store.transaction() as q:
+        existing = q("SELECT * FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+        if existing:
+            if existing["leader_id"] != member_id or existing["name"] != group_name.strip():
+                raise Conflict("This request ID has already been used.")
+            return jsonify(group_summary(existing))
+        if q("SELECT id FROM hike_deleted_groups WHERE id=?", (group_id,)).fetchone():
+            raise Conflict("This group was already deleted.")
+        q("INSERT INTO hike_groups (id,name,join_code,leader_id,started_at) VALUES (?,?,?,?,?)",
+          (group_id, group_name.strip(), new_join_code(q), member_id, None))
+        now = now_ms()
+        store.initialize_trip(TripStore.group_query(q, group_id), now)
+        add_group_member(q, group_id, member_id, name, now)
+        row = q("SELECT * FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+    return jsonify(group_summary(row)), 201
+
+
+@trip.delete("/groups/<group_id>")
+def delete_group(group_id):
+    actor = body().get("memberId")
+    if not re.fullmatch(r"[0-9a-f]{32}", group_id):
+        raise BadRequest("Invalid group ID.")
+    if not isinstance(actor, str) or not (
+        re.fullmatch(r"[0-9a-f]{32}", actor) or (group_id == DEMO_GROUP_ID and actor in DEMO_MEMBER_IDS)
+    ):
+        raise BadRequest("A valid member ID is required.")
+    if request.headers.get("X-Trip-Group-Id") and (
+        request.headers["X-Trip-Group-Id"] != group_id or request.headers.get("X-Trip-Member-Id") != actor
+    ):
+        raise Forbidden("The request must match the selected group and member.")
+    store = current_app.extensions["trip_store"]
+    with store.transaction() as q:
+        group = q("SELECT leader_id FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+        owner = group or q("SELECT leader_id FROM hike_deleted_groups WHERE id=?", (group_id,)).fetchone()
+        if owner is None:
+            raise NotFound("Unknown group.")
+        if owner["leader_id"] != actor:
+            raise Forbidden("Only the group leader can delete the group.")
+        if group:
+            store.delete_group(q, group_id, actor)
+    return jsonify(id=group_id, deleted=True)
+
+
+@trip.post("/groups/join")
+def join_group():
+    data = body()
+    member_id, name = identity(data)
+    code = data.get("joinCode")
+    if not isinstance(code, str) or not re.fullmatch(r"[0-9A-F]{8}", code.strip().upper()):
+        raise BadRequest("Enter the eight-character group code.")
+    with current_app.extensions["trip_store"].transaction() as q:
+        row = q("SELECT * FROM hike_groups WHERE join_code=?", (code.strip().upper(),)).fetchone()
+        if not row:
+            raise NotFound("No group has that code.")
+        add_group_member(q, row["id"], member_id, name, now_ms())
+    return jsonify(group_summary(row))
+
+
+@trip.post("/groups/<group_id>/start")
+def start_trip(group_id):
+    actor = body().get("memberId")
+    if not re.fullmatch(r"[0-9a-f]{32}", group_id):
+        raise BadRequest("Invalid group ID.")
+    with current_app.extensions["trip_store"].transaction() as q:
+        row = q("SELECT * FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+        if not row:
+            raise NotFound("Unknown group.")
+        if actor != row["leader_id"]:
+            raise Forbidden("Only the group leader can start the trip.")
+        if row["started_at"] is None:
+            now = now_ms()
+            scoped = TripStore.group_query(q, group_id)
+            scoped("UPDATE hike_members SET seen=?", (now,))
+            scoped("UPDATE hike_heartbeat SET anchor=? WHERE id=1", (now,))
+            q("UPDATE hike_groups SET started_at=? WHERE id=?", (now, group_id))
+            row = q("SELECT * FROM hike_groups WHERE id=?", (group_id,)).fetchone()
+    return jsonify(group_summary(row))
 
 
 def now_ms():
@@ -100,17 +285,33 @@ def check_sample(data, now):
 
 @trip.get("/group")
 def group():
+    selected = selected_group()
     with transaction() as q:
         now = now_ms()
-        members = evaluate(q, now, current_app.config.get("TRIP_AREA"))
+        if selected["started_at"] is None:
+            members = [{"id": row["id"], "name": row["name"], "initials": row["initials"],
+                        "avatarStatus": "ok", "summaryGroup": "ok", "badgeVariant": "good",
+                        "badgeLabel": "Waiting", "subtitle": "Waiting for trip to start",
+                        "lastSeenMinutes": 0, "missedHeartbeats": 0, "alerts": [],
+                        "reason": "Waiting for the leader to start the trip.", "claimedBy": None,
+                        "incidentId": None, "telemetry": json.loads(row["sample"])}
+                       for row in q("SELECT * FROM hike_members ORDER BY name").fetchall()]
+        else:
+            members = evaluate(q, now, current_app.config.get("TRIP_AREA"))
         schedule = Heartbeat.read(q).describe(now)
-    return jsonify(groupName="Group Name", leaderId=LEADER_ID, members=members, heartbeat=schedule)
+    return jsonify(groupName=selected["name"], leaderId=selected["leader_id"],
+                   groupId=selected["id"], joinCode=selected["join_code"], startedAt=selected["started_at"],
+                   members=members, heartbeat=schedule)
 
 
 @trip.put("/group/heartbeat")
 def configure_heartbeat():
     data = body()
-    if data.get("memberId") != LEADER_ID:
+    selected = selected_group()
+    leader = selected["leader_id"]
+    if data.get("memberId") != leader or (
+        request.headers.get("X-Trip-Group-Id") and request.headers.get("X-Trip-Member-Id") != leader
+    ):
         raise Forbidden("Only the trip leader can change the heartbeat interval.")
     minutes = data.get("intervalMinutes")
     if type(minutes) is not int or not 1 <= minutes <= 1440:
@@ -126,6 +327,8 @@ def configure_heartbeat():
 
 @trip.post("/members/<member_id>/check-ins")
 def check_in(member_id):
+    if request.headers.get("X-Trip-Group-Id") and request.headers.get("X-Trip-Member-Id") != member_id:
+        raise Forbidden("Check-ins must belong to the selected member.")
     data = body()
     now = now_ms()
     key, observed = check_sample(data, now)
@@ -226,6 +429,8 @@ def sandbox_subscription(member_id):
 @trip.post("/incidents/<incident>/claim")
 def claim(incident):
     actor = body().get("memberId")
+    if request.headers.get("X-Trip-Group-Id") and request.headers.get("X-Trip-Member-Id") != actor:
+        raise Forbidden("The claimant must be the selected member.")
     if not isinstance(actor, str):
         raise BadRequest("memberId is required.")
     with transaction() as q:
