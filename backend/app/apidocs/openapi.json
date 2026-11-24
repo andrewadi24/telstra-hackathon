@@ -1,0 +1,306 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Trip Safety API",
+    "version": "0.1",
+    "description": "Flask backend for the group hiking safety app.\n\n**How a request picks its group:** routes under *Selected group*, *Check-ins*, *Incidents* and *Telstra* act on one group. Send `X-Trip-Group-Id` (which group) and `X-Trip-Member-Id` (who you are). Without them, the old demo group (`000…0`) is used.\n\n**No sign-in yet.** Member IDs are 32 hex characters the phone makes up. The server trusts them."
+  },
+  "servers": [
+    { "url": "/api", "description": "This server" },
+    { "url": "http://hackathon.justinhadinata.com/api", "description": "VPS (domain). Health: http://hackathon.justinhadinata.com/api/health" },
+    { "url": "http://31.220.63.39/api", "description": "VPS (IP)" }
+  ],
+  "tags": [
+    { "name": "Health", "description": "Is the server up?" },
+    { "name": "Groups", "description": "Create, join, list, start and delete trips. A group is one trip." },
+    { "name": "Selected group", "description": "Read or change the group named in `X-Trip-Group-Id`." },
+    { "name": "Check-ins", "description": "Phones report signal, battery and location on a schedule (the heartbeat)." },
+    { "name": "Incidents", "description": "When someone goes quiet, the server opens an incident and escalates alerts: nudge (0 min) → group (2 min) → family SMS (5 min) → 000 guidance (10 min)." },
+    { "name": "Telstra", "description": "Calls from, or to, Telstra network APIs." },
+    { "name": "Testing", "description": "Simulation helpers for the demo. Should not be public in production." },
+    { "name": "Legacy", "description": "Left over from earlier versions. Candidates for deletion." }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Health"], "summary": "Health check", "operationId": "health",
+        "description": "Defined in `app/routes.py` → `health`.",
+        "responses": { "200": { "description": "Server is up", "content": { "application/json": { "example": { "status": "ok" } } } } }
+      }
+    },
+    "/groups": {
+      "get": {
+        "tags": ["Groups"], "summary": "List my groups", "operationId": "listGroups",
+        "description": "Defined in `app/trip_api.py` → `list_groups`.",
+        "parameters": [
+          { "name": "memberId", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/MemberId" } },
+          { "name": "demoMemberId", "in": "query", "required": false, "description": "Also include the demo group if this demo member (1–7) belongs to it.", "schema": { "type": "string", "example": "4" } }
+        ],
+        "responses": {
+          "200": { "description": "Groups this member belongs to", "content": { "application/json": { "schema": { "type": "object", "properties": { "groups": { "type": "array", "items": { "$ref": "#/components/schemas/Group" } } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" }
+        }
+      },
+      "post": {
+        "tags": ["Groups"], "summary": "Create a group", "operationId": "createGroup",
+        "description": "The creator becomes the leader and the first member. The reply has the 8-character `joinCode` to share. Defined in `app/trip_api.py` → `create_group`.",
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "required": ["memberId", "name", "groupName"], "properties": {
+            "memberId": { "$ref": "#/components/schemas/MemberId" },
+            "name": { "type": "string", "maxLength": 80, "example": "Andrew" },
+            "groupName": { "type": "string", "maxLength": 80, "example": "Blue Mountains" },
+            "requestId": { "type": "string", "description": "Optional 32-hex ID. Sending the same one twice returns the same group instead of making two.", "example": "cccccccccccccccccccccccccccccccc" }
+          } } } } },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Group" } } } },
+          "200": { "description": "Same requestId sent again; existing group returned", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Group" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/groups/join": {
+      "post": {
+        "tags": ["Groups"], "summary": "Join a group with its code", "operationId": "joinGroup",
+        "description": "Joining twice is harmless. Defined in `app/trip_api.py` → `join_group`.",
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "required": ["memberId", "name", "joinCode"], "properties": {
+            "memberId": { "$ref": "#/components/schemas/MemberId" },
+            "name": { "type": "string", "example": "Sam" },
+            "joinCode": { "type": "string", "pattern": "^[0-9A-F]{8}$", "example": "9E314DA1" }
+          } } } } },
+        "responses": {
+          "200": { "description": "Joined", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Group" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/groups/{groupId}/start": {
+      "post": {
+        "tags": ["Groups"], "summary": "Start the trip (leader only)", "operationId": "startTrip",
+        "description": "Until a trip starts, check-ins, signal-loss reports and claims are refused with 409. Starting resets everyone's last-seen time to now. Defined in `app/trip_api.py` → `start_trip`.",
+        "parameters": [{ "$ref": "#/components/parameters/GroupIdPath" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActorBody" } } } },
+        "responses": {
+          "200": { "description": "Started (or already started)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Group" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/groups/{groupId}": {
+      "delete": {
+        "tags": ["Groups"], "summary": "Delete a group (leader only)", "operationId": "deleteGroup",
+        "description": "Drops the group's tables and memberships. Defined in `app/trip_api.py` → `delete_group`.",
+        "parameters": [{ "$ref": "#/components/parameters/GroupIdPath" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActorBody" } } } },
+        "responses": {
+          "200": { "description": "Deleted", "content": { "application/json": { "example": { "id": "0c6d4960a0d94fc89739bde19012d196", "deleted": true } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/group": {
+      "get": {
+        "tags": ["Selected group"], "summary": "Group screen data", "operationId": "getGroup",
+        "description": "Everything the group screen shows: members with status, badges and alerts, plus the heartbeat schedule. Reading this also runs the alert evaluation. Defined in `app/trip_api.py` → `group`, status logic in `app/monitoring.py` → `evaluate`.",
+        "parameters": [{ "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }],
+        "responses": {
+          "200": { "description": "Group", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GroupDetail" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/group/heartbeat": {
+      "put": {
+        "tags": ["Selected group"], "summary": "Change check-in interval (leader only)", "operationId": "setHeartbeat",
+        "description": "Defined in `app/trip_api.py` → `configure_heartbeat`, schedule maths in `app/heartbeat.py`.",
+        "parameters": [{ "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }],
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "required": ["memberId", "intervalMinutes"], "properties": {
+            "memberId": { "$ref": "#/components/schemas/MemberId" },
+            "intervalMinutes": { "type": "integer", "minimum": 1, "maximum": 1440, "example": 10 }
+          } } } } },
+        "responses": {
+          "200": { "description": "New schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Heartbeat" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/members/{memberId}/check-ins": {
+      "post": {
+        "tags": ["Check-ins"], "summary": "Send a check-in", "operationId": "checkIn",
+        "description": "The phone sends one of these on each heartbeat, or queues it while offline and sends later. Each `id` is accepted once; sending it again is safe. Defined in `app/trip_api.py` → `check_in`. Phone side: `mobile/src/tripClient.js`.",
+        "parameters": [
+          { "name": "memberId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MemberId" } },
+          { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckIn" } } } },
+        "responses": {
+          "200": { "description": "Accepted", "content": { "application/json": { "example": { "id": "test-1", "accepted": true } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/incidents/{incidentId}/claim": {
+      "post": {
+        "tags": ["Incidents"], "summary": "\"I'll handle this\"", "operationId": "claimIncident",
+        "description": "Another member takes ownership of the follow-up. Only possible once the alert reaches the group stage (2 minutes after it opens). Defined in `app/trip_api.py` → `claim`.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentPath" }, { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ActorBody" } } } },
+        "responses": {
+          "200": { "description": "Claimed", "content": { "application/json": { "example": { "incidentId": "…", "claimedBy": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/incidents/{incidentId}/alerts": {
+      "get": {
+        "tags": ["Incidents"], "summary": "Alert history for an incident", "operationId": "incidentAlerts",
+        "description": "Which alert stages have fired and who they went to. Defined in `app/trip_api.py` → `alert_history`.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentPath" }, { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }],
+        "responses": {
+          "200": { "description": "Alerts in order", "content": { "application/json": { "example": [{ "stage": "nudge", "recipient": "hiker", "member_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "issued": 1795512592967, "message": "Please check in when you can.", "delivery": null }] } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/webhooks/telstra_loss_of_connectivity": {
+      "post": {
+        "tags": ["Telstra"], "summary": "Telstra reports a phone lost connection", "operationId": "telstraLoss",
+        "description": "Telstra's loss-of-connectivity subscription calls this. You can call it yourself to simulate. Marks the member as lost, which opens an incident. Not authenticated yet. Defined in `app/trip_api.py` → `loss`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" },
+          { "name": "memberId", "in": "query", "required": false, "description": "Alternative to memberId in the body.", "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "properties": {
+            "memberId": { "$ref": "#/components/schemas/MemberId" },
+            "observedAt": { "type": "integer", "description": "Unix milliseconds. Defaults to now." }
+          } } } } },
+        "responses": { "200": { "description": "Recorded", "content": { "application/json": { "example": { "status": "ok" } } } } }
+      },
+      "get": {
+        "tags": ["Legacy"], "summary": "Old stub (does nothing)", "operationId": "telstraLossStub",
+        "description": "Defined in `app/routes.py` → `telstra_loss_of_connectivity`. Always returns ok.",
+        "responses": { "200": { "description": "ok" } }
+      }
+    },
+    "/location/{phoneNumber}": {
+      "get": {
+        "tags": ["Telstra"], "summary": "Look up a phone's location (sandbox)", "operationId": "telstraLocation",
+        "description": "⚠️ Open to anyone and uses a token hard-coded in `app/routes.py` → `one_location`. Calls Telstra's sandbox location-retrieval API.",
+        "parameters": [{ "name": "phoneNumber", "in": "path", "required": true, "schema": { "type": "string", "example": "+61412345678" } }],
+        "responses": { "200": { "description": "Telstra's response, passed through" }, "502": { "description": "Telstra unreachable or returned bad data" } }
+      }
+    },
+    "/members/{memberId}/mock-signals": {
+      "post": {
+        "tags": ["Testing"], "summary": "Fake Telstra signal evidence", "operationId": "mockSignals",
+        "description": "Pretend Telstra said there is an outage, or that the location check passed or failed. Returns the member's new status. Defined in `app/trip_api.py` → `mock_signals`.",
+        "parameters": [
+          { "name": "memberId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MemberId" } },
+          { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": {
+          "schema": { "type": "object", "properties": {
+            "currentOutage": { "type": "boolean" },
+            "verificationResult": { "type": "string", "enum": ["TRUE", "FALSE", "PARTIAL"] },
+            "expectedUntil": { "type": "integer", "nullable": true, "description": "When the hiker expects to be back in coverage (Unix ms)." }
+          } }, "example": { "currentOutage": true } } } },
+        "responses": { "200": { "description": "Member after the change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Member" } } } } }
+      }
+    },
+    "/members/{memberId}/sandbox-signals": {
+      "post": {
+        "tags": ["Testing"], "summary": "Pull real signal evidence from the Telstra sandbox", "operationId": "sandboxSignals",
+        "description": "Needs TELSTRA_* settings on the server. Defined in `app/telstra_sandbox.py` → `read_signals`.",
+        "parameters": [
+          { "name": "memberId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MemberId" } },
+          { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }
+        ],
+        "responses": { "200": { "description": "Member after the change" }, "502": { "description": "Telstra sandbox failed" } }
+      }
+    },
+    "/members/{memberId}/sandbox-subscription": {
+      "post": {
+        "tags": ["Testing"], "summary": "Subscribe to Telstra sandbox loss alerts", "operationId": "sandboxSubscription",
+        "description": "Asks Telstra to call the webhook when this member's phone drops. Defined in `app/telstra_sandbox.py` → `subscribe`.",
+        "parameters": [
+          { "name": "memberId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/MemberId" } },
+          { "$ref": "#/components/parameters/GroupHeader" }, { "$ref": "#/components/parameters/MemberHeader" }
+        ],
+        "responses": { "200": { "description": "Telstra's subscription response" }, "502": { "description": "Telstra sandbox failed" } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "GroupHeader": { "name": "X-Trip-Group-Id", "in": "header", "required": false, "description": "Which group. Omit to use the old demo group.", "schema": { "type": "string", "pattern": "^[0-9a-f]{32}$" } },
+      "MemberHeader": { "name": "X-Trip-Member-Id", "in": "header", "required": false, "description": "Who is calling. Must be a member of the group in X-Trip-Group-Id.", "schema": { "type": "string" } },
+      "GroupIdPath": { "name": "groupId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{32}$" } },
+      "IncidentPath": { "name": "incidentId", "in": "path", "required": true, "description": "From `members[].incidentId` in GET /group.", "schema": { "type": "string" } }
+    },
+    "responses": {
+      "BadRequest": { "description": "Invalid input", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "Not allowed (not the leader, or not a member)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Conflict": { "description": "Wrong state (trip not started, already claimed, ID reused…)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "MemberId": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "32 hex characters, made up by the phone.", "example": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      "ActorBody": { "type": "object", "required": ["memberId"], "properties": { "memberId": { "$ref": "#/components/schemas/MemberId" } } },
+      "Error": { "type": "object", "properties": { "error": { "type": "string", "example": "Only the group leader can start the trip." } } },
+      "Group": { "type": "object", "properties": {
+        "id": { "type": "string", "example": "0c6d4960a0d94fc89739bde19012d196" },
+        "name": { "type": "string", "example": "Blue Mountains" },
+        "joinCode": { "type": "string", "example": "9E314DA1" },
+        "leaderId": { "type": "string" },
+        "startedAt": { "type": "integer", "nullable": true, "description": "Unix ms; null until the leader starts the trip." },
+        "isDefault": { "type": "boolean", "description": "True for the old demo group." }
+      } },
+      "Heartbeat": { "type": "object", "properties": {
+        "intervalMs": { "type": "integer", "example": 600000 },
+        "anchorAt": { "type": "integer" }, "slotAt": { "type": "integer" }, "nextAt": { "type": "integer" },
+        "graceMs": { "type": "integer", "example": 30000, "description": "How long after a slot a check-in can arrive before it counts as missed." },
+        "serverNow": { "type": "integer", "description": "Server clock, so phones can correct their own." }
+      } },
+      "CheckIn": { "type": "object", "required": ["id", "observedAt", "signal"], "properties": {
+        "id": { "type": "string", "maxLength": 100, "example": "test-1", "description": "Unique per check-in; makes retries safe." },
+        "observedAt": { "type": "integer", "description": "Unix milliseconds when measured.", "example": 1795512592967 },
+        "signal": { "type": "string", "enum": ["good", "fair", "weak", "no_signal", "unknown", "connected"] },
+        "battery": { "type": "number", "minimum": 0, "maximum": 100, "nullable": true, "example": 80 },
+        "location": { "type": "object", "nullable": true, "properties": { "latitude": { "type": "number", "example": -33.7 }, "longitude": { "type": "number", "example": 150.3 }, "accuracy": { "type": "number" }, "observedAt": { "type": "integer" } } },
+        "transport": { "type": "string", "example": "cellular" },
+        "strengthPercent": { "type": "number", "nullable": true },
+        "heartbeatAt": { "type": "integer", "description": "The scheduled slot this check-in answers." }
+      } },
+      "Member": { "type": "object", "properties": {
+        "id": { "type": "string" }, "name": { "type": "string" }, "initials": { "type": "string" },
+        "avatarStatus": { "type": "string", "example": "ok" },
+        "badgeLabel": { "type": "string", "example": "Waiting for check-in" },
+        "badgeVariant": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "lastSeenMinutes": { "type": "integer" },
+        "missedHeartbeats": { "type": "integer" },
+        "incidentId": { "type": "string", "nullable": true },
+        "claimedBy": { "type": "string", "nullable": true },
+        "alerts": { "type": "array", "items": { "type": "object" } },
+        "reason": { "type": "string" },
+        "telemetry": { "type": "object" }
+      } },
+      "GroupDetail": { "type": "object", "properties": {
+        "groupId": { "type": "string" }, "groupName": { "type": "string" }, "joinCode": { "type": "string" },
+        "leaderId": { "type": "string" }, "startedAt": { "type": "integer", "nullable": true },
+        "heartbeat": { "$ref": "#/components/schemas/Heartbeat" },
+        "members": { "type": "array", "items": { "$ref": "#/components/schemas/Member" } }
+      } }
+    }
+  }
+}
