@@ -37,9 +37,6 @@ the default group while it exists. At the top, tap **Edit interval** beside **He
 choose a preset or enter 1–1440 whole minutes, then tap **Save**. The back arrow
 opens the **Groups** list. Tap the group name to return to its members.
 The setting is stored with the trip. Other members see it on their next group refresh.
-To try the seeded member view, run a separate Expo session with `EXPO_PUBLIC_MEMBER_ID=3`.
-The demo API checks the supplied member ID when handling `PUT /api/group/heartbeat`,
-for example `{"memberId":"4","intervalMinutes":2}`. The demo has no sign-in.
 
 To create a group, open **Groups** using the back arrow or the bottom tab, then
 tap **Create group** and enter your name and a group name. Share the eight-character
@@ -52,14 +49,16 @@ permanently remove the group and its trip history for everyone.
 The seeded default group has its own join code and supports the same leader
 actions. Startup adopts existing demo trip data and respects any prior deletion.
 
-The new API actions are `POST /api/groups` with `memberId`, `name`, `groupName`
-and an optional unique `requestId`, `POST /api/groups/join` with `memberId`,
-`name` and `joinCode`, and `POST /api/groups/<group_id>/start` with the leader's
-`memberId`. `DELETE /api/groups/<group_id>` takes the leader's `memberId` in
-the JSON body. `GET /api/groups?memberId=<id>` lists a member's groups. The app
-generates and stores a demo member ID on the phone. Group-specific monitoring
-requests include `X-Trip-Group-Id` and `X-Trip-Member-Id` headers. This prototype
-does not authenticate member IDs or group codes.
+### API sign-in
+
+Everyone is identified by their phone number (stored as `+61412345678`).
+`POST /api/auth/register` takes `{"phone", "password", "name"}` (plus an optional
+emergency contact) and `POST /api/auth/login` takes `{"phone", "password"}`. Both
+return a `token`. Every other route except health and the Telstra webhook needs
+`Authorization: Bearer <token>`; the server works out who is calling from it.
+Routes about one trip start with `/api/groups/<group_id>/`, and the caller must be a
+member of that group. Full reference: `/api/swagger` on any running server.
+Accounts are stored in the server's SQLite database; phone numbers are not verified by SMS.
 
 To assess phone GPS against a real trip area, set `TRIP_AREA` in `backend/.env`
 to `latitude,longitude,radius_in_metres` and restart Flask. A fresh fix whose

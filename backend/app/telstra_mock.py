@@ -3,11 +3,16 @@ import uuid
 from datetime import datetime, timezone
 
 
-def initial_evidence(member, seen):
+def demo_phone(n):
+    """Demo hiker n (1–7) uses Telstra sandbox number +6149157015n."""
+    return f"+6149157015{n}"
+
+
+def initial_evidence(phone, seen):
     return {
-        "verificationResult": "FALSE" if member == "1" else "TRUE",
-        "currentOutage": member == "2",
-        "expectedUntil": seen + 15 * 60_000 if member == "5" else None,
+        "verificationResult": "FALSE" if phone == demo_phone(1) else "TRUE",
+        "currentOutage": phone == demo_phone(2),
+        "expectedUntil": seen + 15 * 60_000 if phone == demo_phone(5) else None,
         "verifiedAt": seen,
     }
 

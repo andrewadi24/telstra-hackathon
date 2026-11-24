@@ -1,6 +1,7 @@
 """Opt-in requests to the scenario URLs copied from the TDEV sandbox."""
 import uuid
 from datetime import datetime
+from urllib.parse import quote
 
 import requests
 from flask import current_app
@@ -12,8 +13,9 @@ AREA = {"areaType": "CIRCLE", "center": {"latitude": -37.14, "longitude": 142.52
 LOCALITY = {"suburb": "Halls Gap", "state": "VIC", "postcode": "3381"}
 
 
-def msisdn(member_id):
-    return f"6149157015{member_id}"
+def msisdn(phone):
+    """+61491570151 → 61491570151 (Telstra's subscription API wants no +)."""
+    return phone.lstrip("+")
 
 
 def call_sandbox(setting, method, **kwargs):
@@ -34,10 +36,10 @@ def call_sandbox(setting, method, **kwargs):
         raise BadGateway("The Telstra sandbox request failed.") from exc
 
 
-def read_signals(member_id):
+def read_signals(phone):
     status = call_sandbox("TELSTRA_AVAILABILITY_URL", "GET", params=LOCALITY)
     verify = call_sandbox("TELSTRA_VERIFICATION_URL", "POST",
-                          json={"area": AREA, "device": {"phoneNumber": "+" + msisdn(member_id)}})
+                          json={"area": AREA, "device": {"phoneNumber": phone}})
     try:
         if not isinstance(status["current"], list) or verify["verificationResult"] not in ("TRUE", "FALSE", "PARTIAL"):
             raise ValueError
@@ -51,12 +53,12 @@ def read_signals(member_id):
             "availabilityResponse": status, "verificationResponse": verify}
 
 
-def subscribe(member_id):
+def subscribe(phone, group_id):
     callback = current_app.config.get("TELSTRA_CALLBACK_URL")
     if not callback:
         raise ServiceUnavailable("Configure TELSTRA_CALLBACK_URL to register a reachable callback.")
     return call_sandbox("TELSTRA_SUBSCRIPTIONS_URL", "POST", json={
         "monitoringType": "LOSS_OF_CONNECTIVITY",
-        "subscriptions": [{"msisdn": [msisdn(member_id)],
-                           "notificationDestination": f"{callback}?memberId={member_id}"}],
+        "subscriptions": [{"msisdn": [msisdn(phone)],
+                           "notificationDestination": f"{callback}?group={group_id}&phone={quote(phone)}"}],
     })

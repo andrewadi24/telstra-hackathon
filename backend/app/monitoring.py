@@ -3,10 +3,12 @@ import uuid
 from math import asin, cos, radians, sin, sqrt
 
 from .heartbeat import Heartbeat
-from .telstra_mock import location_verification, network_availability
+from .telstra_mock import demo_phone, location_verification, network_availability
 from .trip_store import MINUTE
 
 OVERDUE_AFTER = 30 * MINUTE
+SIGNAL_LABELS = {"good": "Good", "fair": "Fair", "weak": "Weak", "no_signal": "No signal",
+                 "connected": "Connected", "unknown": "Unknown"}
 STAGES = (
     ("nudge", 0, "Please check in when you can."),
     ("group", 2 * MINUTE, "Group check requested. One hiker can claim the follow-up."),
@@ -80,7 +82,7 @@ def evaluate(q, now, trip_area=None):
         sample = json.loads(member["sample"])
         # Three simulated companions keep walking and checking in. A real phone
         # sample or a mock disconnect takes over that member's timeline.
-        if (member["id"] in ("3", "6", "7") and sample["source"] == "fixture"
+        if (member["id"] in (demo_phone(3), demo_phone(6), demo_phone(7)) and sample["source"] == "fixture"
                 and member["lost"] is None and member["seen"] < heartbeat.slot(now)):
             member["seen"] = heartbeat.slot(now)
             q("UPDATE hike_members SET seen=? WHERE id=?", (member["seen"], member["id"]))
@@ -130,8 +132,7 @@ def evaluate(q, now, trip_area=None):
                   (incident, stage, member["id"], start + delay, text))
                 event = {"stage": stage, "issuedAt": start + delay, "message": text}
                 if stage == "family_sms":
-                    delivery = q("SELECT state FROM hike_sms_delivery WHERE incident=?", (incident,)).fetchone()
-                    event["delivery"] = delivery["state"] if delivery else "simulated"
+                    event["delivery"] = "not_sent"  # The backend sends no SMS; this step is only recorded.
                 alerts.append(event)
 
         age = max(0, (now - member["seen"]) // MINUTE)
@@ -144,7 +145,8 @@ def evaluate(q, now, trip_area=None):
         members.append({
             "id": member["id"], "name": member["name"], "initials": member["initials"],
             "avatarStatus": group, "summaryGroup": group, "badgeVariant": badge,
-            "badgeLabel": verdict.title() if verdict else sample.get("signalLabel"),
+            "badgeLabel": (verdict.title() if verdict else
+                           sample.get("signalLabel") or SIGNAL_LABELS.get(sample["signal"])),
             "subtitle": f"{when} · {reason}", "lastSeenMinutes": age,
             "lastCheckInAt": member["seen"], "telemetry": sample, "verdict": verdict,
             "reason": reason, "incidentId": incident, "claimedBy": member["claimed_by"],
