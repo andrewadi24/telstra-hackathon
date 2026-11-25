@@ -1,11 +1,8 @@
-"""Emit a simulated callback to the running local backend.
+"""Pretend to be Telstra: tell the local backend that a member's phone lost connection.
 
-From backend/: python -m app.loss_of_connectivity <group id> +61412345678
-The subscription specification describes registration. This callback body is
-the demo's own event format.
+From backend/:  python -m app.loss_of_connectivity <group id> +61412345678
 """
 import argparse
-import time
 
 import requests
 
@@ -13,8 +10,7 @@ import requests
 def mock_telstra_loss_of_connectivity(group_id, phone):
     response = requests.post(
         "http://localhost:5000/api/webhooks/telstra_loss_of_connectivity",
-        params={"group": group_id},
-        json={"phone": phone, "observedAt": time.time_ns() // 1_000_000},
+        params={"group": group_id, "phone": phone},
         timeout=5,
     )
     response.raise_for_status()

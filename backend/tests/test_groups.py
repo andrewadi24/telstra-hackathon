@@ -1,261 +1,286 @@
-from concurrent.futures import ThreadPoolExecutor
-
-import pytest
-
-from app import create_app
-from app.authentication import start_session
-from app.config import TestConfig
-from app.trip_store import DEMO_GROUP_ID, GroupNotFound, LEADER_PHONE, MINUTE, TripStore
+"""Groups: create, join, the trip screen, check-ins, and who may do what."""
+MINUTE = 60_000
+WEBHOOK = "/api/webhooks/telstra_loss_of_connectivity"
 
 
-@pytest.fixture
-def setup(tmp_path):
-    now = [1_800_000_000_000]
-
-    class Config(TestConfig):
-        TRIP_DB = tmp_path / "groups.sqlite3"
-        TRIP_CLOCK = staticmethod(lambda: now[0])
-
-    return create_app(Config), now
-
-
-def sign_in(client, phone, name="Hiker"):
-    """Register (which logs in). Returns the stored phone number and the auth header."""
-    session = client.post("/api/auth/register", json={"phone": phone, "password": "secret123", "name": name}).json
-    return session["phone"], {"Authorization": f"Bearer {session['token']}"}
+def test_every_group_route_needs_a_login(client):
+    routes = [
+        ("get", "/api/groups"),
+        ("post", "/api/groups"),
+        ("post", "/api/groups/join"),
+        ("get", "/api/groups/abc"),
+        ("post", "/api/groups/abc/check-in"),
+        ("post", "/api/groups/abc/start"),
+        ("delete", "/api/groups/abc"),
+    ]
+    for method, path in routes:
+        assert getattr(client, method)(path).status_code == 401, path
+    assert client.get("/api/groups", headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-def trip(group, path=""):
-    """URL of a trip: trip(group) or trip(group, "/check-in")."""
-    return f"/api/groups/{group if isinstance(group, str) else group['id']}{path}"
+# Creating and joining
+
+def test_create_group(client, register):
+    andrew, auth = register("0400 000 001", "Andrew Swasti")
+    created = client.post("/api/groups", json={"name": "Blue Mountains"}, headers=auth)
+    assert created.status_code == 201
+    assert created.json == {
+        "id": created.json["id"],
+        "name": "Blue Mountains",
+        "joinCode": created.json["joinCode"],
+        "leaderPhone": andrew,
+        "state": "not_started",
+        "checkInMinutes": 5,
+    }
+    assert len(created.json["joinCode"]) == 8
 
 
-def test_groups_need_a_token(setup):
-    app, _ = setup
-    with app.test_client() as client:
-        assert client.get("/api/groups").status_code == 401
-        assert client.get("/api/groups", headers={"Authorization": "Bearer wrong"}).status_code == 401
-        assert client.post("/api/groups", json={"groupName": "Trail"}).status_code == 401
-        assert client.post("/api/groups/join", json={"joinCode": "ABCD0000"}).status_code == 401
-        assert client.get(trip(DEMO_GROUP_ID)).status_code == 401
-        # A browser's CORS preflight carries no token and must not be rejected.
-        preflight = client.options(trip(DEMO_GROUP_ID), headers={
-            "Origin": "http://localhost:8081", "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization"})
-        assert preflight.status_code == 200
-        _, auth = sign_in(client, "+61400000001")
-        assert client.get("/api/groups", headers=auth).status_code == 200
-        login = client.post("/api/auth/login", json={"phone": "0400000001", "password": "secret123"}).json
-        assert client.get("/api/groups", headers={"Authorization": f"Bearer {login['token']}"}).status_code == 200
-        client.post("/api/auth/logout", headers=auth)
-        assert client.get("/api/groups", headers=auth).status_code == 401
+def test_a_group_needs_a_name(client, register):
+    _, auth = register("0400 000 001", "Andrew Swasti")
+    assert client.post("/api/groups", json={"name": " "}, headers=auth).status_code == 400
 
 
-def test_create_join_start_and_group_isolation(setup):
-    app, now = setup
-    with app.test_client() as client:
-        leader, leader_auth = sign_in(client, "+61400000001")
-        friend, friend_auth = sign_in(client, "+61400000002")
-        _, stranger_auth = sign_in(client, "+61400000003")
-        data = {"groupName": "Trail", "requestId": "1" * 32}
-        created = client.post("/api/groups", json=data, headers=leader_auth)
-        assert created.status_code == 201
-        group = created.json
-        assert group["leaderId"] == leader and group["startedAt"] is None
-        assert client.post("/api/groups", json=data, headers=leader_auth).json == group
-        assert client.post("/api/groups", json={**data, "groupName": "Different"},
-                           headers=leader_auth).status_code == 409
-        assert client.post("/api/groups/join", headers=friend_auth,
-                           json={"joinCode": "ABCD0000"}).status_code == 404
-        join = {"joinCode": group["joinCode"].lower()}
-        assert client.post("/api/groups/join", json=join, headers=friend_auth).json == group
-        assert client.post("/api/groups/join", json=join, headers=friend_auth).json == group
-        assert client.get("/api/groups", headers=friend_auth).json["groups"] == [group]
+def test_join_with_the_code(client, group, register):
+    _, priya_auth = register("0400 000 003", "Priya Nair")
+    assert client.get(group.url, headers=priya_auth).status_code == 403  # Not a member yet.
 
-        waiting = client.get(trip(group), headers=friend_auth).json
-        assert waiting["startedAt"] is None and len(waiting["members"]) == 2
-        assert all(not member["alerts"] for member in waiting["members"])
-        beat = {"id": "sample", "observedAt": now[0], "signal": "good", "battery": 90}
-        assert client.post(trip(group, "/check-in"), headers=friend_auth, json=beat).status_code == 409
-        assert client.post(f"/api/groups/{group['id']}/start", headers=friend_auth).status_code == 403
-        now[0] += 60 * MINUTE
-        waiting = client.get(trip(group), headers=friend_auth).json
-        assert all(not member["alerts"] for member in waiting["members"])
-        started = client.post(f"/api/groups/{group['id']}/start", headers=leader_auth).json
-        assert started["startedAt"] == now[0]
-        assert client.post(f"/api/groups/{group['id']}/start", headers=leader_auth).json == started
-        view = client.get(trip(group), headers=friend_auth).json
-        assert view["heartbeat"]["anchorAt"] == now[0]
-        assert all(member["missedHeartbeats"] == 0 for member in view["members"])
-
-        # Not a member: neither this group nor the demo group.
-        assert client.get(trip(group), headers=stranger_auth).status_code == 403
-        assert client.get(trip(DEMO_GROUP_ID), headers=stranger_auth).status_code == 403
-
-        assert client.put(trip(group, "/check-in-interval"), headers=friend_auth,
-                          json={"intervalMinutes": 2}).status_code == 403
-        assert client.put(trip(group, "/check-in-interval"), headers=leader_auth,
-                          json={"intervalMinutes": 2}).status_code == 200
-        beat["observedAt"] = now[0]
-        assert client.post(trip(group, "/check-in"), headers=friend_auth, json=beat).status_code == 200
-        checked_in = client.get(trip(group), headers=leader_auth).json["members"]
-        assert next(m for m in checked_in if m["id"] == friend)["telemetry"]["battery"] == 90
+    code = {"joinCode": group.join_code.lower()}  # Upper or lower case both work.
+    joined = client.post("/api/groups/join", json=code, headers=priya_auth)
+    again = client.post("/api/groups/join", json=code, headers=priya_auth)
+    assert joined.json["id"] == group.id
+    assert again.json == joined.json  # Joining twice is harmless.
+    assert client.get("/api/groups", headers=priya_auth).json == {"groups": [joined.json]}
 
 
-def test_groups_have_separate_members_and_survive_restart(setup):
-    app, now = setup
-    with app.test_client() as client:
-        _, leader_auth = sign_in(client, "+61400000001")
-        _, friend_auth = sign_in(client, "+61400000002")
-        first = client.post("/api/groups", json={"groupName": "First"},
-                            headers=leader_auth).json
-        second = client.post("/api/groups", json={"groupName": "Second"},
-                             headers=leader_auth).json
-        client.post("/api/groups/join", json={"joinCode": first["joinCode"]},
-                    headers=friend_auth)
-        assert len(client.get(trip(first), headers=leader_auth).json["members"]) == 2
-        assert len(client.get(trip(second), headers=leader_auth).json["members"]) == 1
-        client.post(f"/api/groups/{first['id']}/start", headers=leader_auth)
-        now[0] += 5 * MINUTE + 30_000
-        assert any(m["verdict"] == "suspicious" for m in client.get(trip(first), headers=leader_auth).json["members"])
-        assert not client.get(trip(second), headers=leader_auth).json["members"][0]["alerts"]
-
-    class Restart(TestConfig):
-        TRIP_DB = app.config["TRIP_DB"]
-        TRIP_CLOCK = staticmethod(lambda: now[0])
-
-    with create_app(Restart).test_client() as client:
-        assert len(client.get("/api/groups", headers=leader_auth).json["groups"]) == 2
-        assert len(client.get(trip(first), headers=leader_auth).json["members"]) == 2
+def test_join_with_a_wrong_code(client, group, register):
+    _, priya_auth = register("0400 000 003", "Priya Nair")
+    wrong = client.post("/api/groups/join", json={"joinCode": "00000000"}, headers=priya_auth)
+    assert wrong.status_code == 404
 
 
-def test_concurrent_join_is_idempotent(setup):
-    app, _ = setup
-    with app.test_client() as client:
-        _, leader_auth = sign_in(client, "+61400000001")
-        _, friend_auth = sign_in(client, "+61400000002")
-        group = client.post("/api/groups", json={"groupName": "Trail"},
-                            headers=leader_auth).json
-    data = {"joinCode": group["joinCode"]}
-
-    def join(_):
-        with app.test_client() as client:
-            return client.post("/api/groups/join", json=data, headers=friend_auth).status_code
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        assert list(pool.map(join, range(2))) == [200, 200]
-    with app.test_client() as client:
-        assert len(client.get(trip(group), headers=friend_auth).json["members"]) == 2
+def test_joining_a_trip_in_progress_counts_as_a_check_in(client, trip, register, clock):
+    clock.forward(minutes=20)
+    priya, priya_auth = register("0400 000 003", "Priya Nair")
+    client.post("/api/groups/join", json={"joinCode": trip.join_code}, headers=priya_auth)
+    assert trip.member(priya)["status"] == "ok"
+    assert trip.member(priya)["lastCheckInAt"] == clock.now
 
 
-@pytest.mark.parametrize("active", [False, True])
-def test_only_leader_can_delete_group_and_its_trip_data(setup, active):
-    app, now = setup
-    create = {"groupName": "Trail", "requestId": "1" * 32}
-    with app.test_client() as client:
-        _, leader_auth = sign_in(client, "+61400000001")
-        member, member_auth = sign_in(client, "+61400000002")
-        group = client.post("/api/groups", json=create, headers=leader_auth).json
-        other = client.post("/api/groups", json={**create, "requestId": "2" * 32}, headers=leader_auth).json
-        join = {"joinCode": group["joinCode"]}
-        assert client.post("/api/groups/join", json=join, headers=member_auth).status_code == 200
-        path = f"/api/groups/{group['id']}"
-        beat = {"id": "sample", "observedAt": now[0], "signal": "good"}
-        if active:
-            assert client.post(f"{path}/start", headers=leader_auth).status_code == 200
-            assert client.post(trip(group, "/check-in"), headers=member_auth,
-                               json=beat).status_code == 200
+# The trip screen
 
-        assert client.delete(path).status_code == 401
-        assert client.delete(path, headers=member_auth).status_code == 403
-        assert client.get(trip(group), headers=member_auth).status_code == 200
-        for _ in range(2):
-            response = client.delete(path, headers=leader_auth)
-            assert response.status_code == 200
-            assert response.json == {"id": group["id"], "deleted": True}
-
-        assert client.get("/api/groups", headers=leader_auth).json["groups"] == [other]
-        assert client.get("/api/groups", headers=member_auth).json["groups"] == []
-        assert client.get(trip(group), headers=member_auth).status_code == 404
-        assert client.post("/api/groups/join", json=join, headers=member_auth).status_code == 404
-        assert client.post("/api/groups", json=create, headers=leader_auth).status_code == 409
-        assert client.post(trip(group, "/check-in"), headers=member_auth,
-                           json=beat).status_code == 404
-
-    store = app.extensions["trip_store"]
-    with pytest.raises(GroupNotFound), store.transaction(group["id"]):
-        pytest.fail("A stale monitoring task entered a deleted group")
-    with store.transaction() as q:
-        assert q("SELECT * FROM hike_group_memberships WHERE group_id=?", (group["id"],)).fetchone() is None
-        assert q("SELECT name FROM sqlite_master WHERE type='table' AND substr(name,1,35)=?",
-                 (f"g_{group['id']}_",)).fetchone() is None
+def test_nobody_has_a_status_before_the_start(group):
+    members = group.screen()["members"]
+    assert [m["name"] for m in members] == ["Andrew Swasti", "Sam Lee"]
+    assert [m["status"] for m in members] == [None, None]
+    assert [m["issues"] for m in members] == [[], []]
 
 
-def test_legacy_default_group_can_be_joined_and_deleted(tmp_path):
-    path = tmp_path / "old-trip.sqlite3"
-    now = 1_800_000_000_000
-    store = TripStore(path)
-    with store.transaction() as q:
-        store.initialize_trip(q, now, seed=True)
-        q("UPDATE hike_heartbeat SET interval_ms=?", (2 * MINUTE,))
-        q("UPDATE hike_members SET name=? WHERE id=?", ("Andrew", LEADER_PHONE))
-        q("INSERT INTO hike_checkins VALUES (?,?,?)", (LEADER_PHONE, "old-sample", "{}"))
-
-    class Config(TestConfig):
-        TRIP_DB = path
-        TRIP_CLOCK = staticmethod(lambda: now)
-
-    app = create_app(Config)
-    # The demo leader has no password, so give them a session directly.
-    with app.app_context(), store.transaction() as q:
-        demo_leader = {"Authorization": f"Bearer {start_session(q, LEADER_PHONE)['token']}"}
-    with app.test_client() as client:
-        default, = client.get("/api/groups", headers=demo_leader).json["groups"]
-        assert default["id"] == DEMO_GROUP_ID and default["isDefault"]
-        assert default["leaderId"] == LEADER_PHONE
-        assert len(default["joinCode"]) == 8
-        view = client.get(trip(DEMO_GROUP_ID), headers=demo_leader).json
-        assert view["joinCode"] == default["joinCode"]
-        assert view["heartbeat"]["intervalMs"] == 2 * MINUTE
-        assert next(m["name"] for m in view["members"] if m["id"] == LEADER_PHONE) == "Andrew"
-        with store.transaction(DEMO_GROUP_ID) as q:
-            assert q("SELECT sample_id FROM hike_checkins").fetchone()["sample_id"] == "old-sample"
-
-        _, auth = sign_in(client, "+61400000001")
-        assert client.get(trip(DEMO_GROUP_ID), headers=auth).status_code == 403
-        join = {"joinCode": default["joinCode"]}
-        assert client.post("/api/groups/join", json=join, headers=auth).json["id"] == DEMO_GROUP_ID
-        joined, = client.get("/api/groups", headers=auth).json["groups"]
-        assert joined["id"] == DEMO_GROUP_ID
-        assert len(client.get(trip(DEMO_GROUP_ID), headers=auth).json["members"]) == 8
-        path = f"/api/groups/{DEMO_GROUP_ID}"
-        assert client.delete(path, headers=auth).status_code == 403
-        assert client.delete(path, headers=demo_leader).status_code == 200
-        assert client.post("/api/groups/join", json=join, headers=auth).status_code == 404
-
-    with create_app(Config).test_client() as client:
-        assert client.get("/api/groups", headers=auth).json["groups"] == []
-        assert client.get(trip(DEMO_GROUP_ID), headers=auth).status_code == 404
+def test_trip_screen_shape(trip, clock):
+    clock.forward(minutes=1)
+    trip.check_in(trip.sam_auth, battery=80, signal="good",
+                  location={"latitude": -33.7125, "longitude": 150.3119})
+    assert trip.screen() == {
+        "id": trip.id,
+        "name": "Blue Mountains",
+        "joinCode": trip.join_code,
+        "leaderPhone": trip.andrew,
+        "state": "in_progress",
+        "checkInMinutes": 5,
+        "members": [
+            {
+                "phone": trip.andrew,
+                "name": "Andrew Swasti",
+                "status": "ok",
+                "issues": [],
+                "lastCheckInAt": clock.now - MINUTE,
+                "battery": None,
+                "location": None,
+            },
+            {
+                "phone": trip.sam,
+                "name": "Sam Lee",
+                "status": "ok",
+                "issues": [],
+                "lastCheckInAt": clock.now,
+                "battery": 80,
+                "location": {"latitude": -33.7125, "longitude": 150.3119, "at": clock.now},
+            },
+        ],
+    }
 
 
-def test_old_demo_group_with_numeric_ids_is_reseeded_with_phones(tmp_path):
-    path = tmp_path / "old.sqlite3"
-    now = 1_800_000_000_000
+def test_a_new_profile_name_shows_in_the_group(client, trip):
+    client.patch("/api/me", headers=trip.sam_auth, json={"name": "Samuel Lee"})
+    assert trip.member(trip.sam)["name"] == "Samuel Lee"
 
-    class Config(TestConfig):
-        TRIP_DB = path
-        TRIP_CLOCK = staticmethod(lambda: now)
 
-    app = create_app(Config)
-    store = app.extensions["trip_store"]
-    with store.transaction() as q:  # Make it look like a database from before phone IDs.
-        q("UPDATE hike_groups SET leader_id='4' WHERE id=?", (DEMO_GROUP_ID,))
-        TripStore.group_query(q, DEMO_GROUP_ID)("UPDATE hike_members SET id='4' WHERE id=?", (LEADER_PHONE,))
+# Checking in
 
-    app = create_app(Config)
-    with app.app_context(), store.transaction() as q:
-        demo_leader = {"Authorization": f"Bearer {start_session(q, LEADER_PHONE)['token']}"}
-    with app.test_client() as client:
-        view = client.get(trip(DEMO_GROUP_ID), headers=demo_leader).json
-        assert view["leaderId"] == LEADER_PHONE
-        assert all(member["id"].startswith("+61") for member in view["members"])
+def test_check_in_reply_says_when_the_next_one_is_due(trip, clock):
+    assert trip.check_in(trip.sam_auth).json == {
+        "checkedInAt": clock.now,
+        "checkInMinutes": 5,
+        "nextCheckInDueAt": clock.now + 5 * MINUTE,
+    }
+
+
+def test_a_check_in_without_location_keeps_the_last_known_one(trip, clock):
+    here = {"latitude": -33.7, "longitude": 150.3}
+    trip.check_in(trip.sam_auth, location=here, battery=50)
+    recorded = clock.now
+    clock.forward(minutes=3)
+    trip.check_in(trip.sam_auth, battery=48)
+
+    sam = trip.member(trip.sam)
+    assert sam["lastCheckInAt"] == clock.now
+    assert sam["battery"] == 48
+    assert sam["location"] == {**here, "at": recorded}
+
+
+def test_check_in_rejects_bad_values(trip):
+    bad_bodies = [
+        {"battery": 101},
+        {"battery": "full"},
+        {"signal": "excellent"},
+        {"location": {"latitude": 95, "longitude": 0}},
+        {"location": "Sydney"},
+    ]
+    for body in bad_bodies:
+        assert trip.check_in(trip.sam_auth, **body).status_code == 400, body
+
+
+def test_no_check_in_before_the_start_or_after_the_end(client, group):
+    assert group.check_in(group.sam_auth).status_code == 409
+    client.post(f"{group.url}/start", headers=group.andrew_auth)
+    client.post(f"{group.url}/end", headers=group.andrew_auth)
+    assert group.check_in(group.sam_auth).status_code == 409
+
+
+# Issues
+
+def test_missed_check_in_then_recovery(trip, clock):
+    clock.forward(minutes=5, seconds=30)  # The last moment that is still on time.
+    assert trip.member(trip.sam)["status"] == "ok"
+
+    clock.forward(seconds=1)
+    assert trip.member(trip.sam)["status"] == "warning"
+    assert trip.member(trip.sam)["issues"] == ["missed_check_in"]
+
+    trip.check_in(trip.sam_auth)
+    assert trip.member(trip.sam)["status"] == "ok"
+    assert trip.member(trip.sam)["issues"] == []
+
+
+def test_several_issues_at_once(client, trip, clock):
+    trip.check_in(trip.sam_auth, battery=5, signal="weak")
+    assert trip.member(trip.sam)["issues"] == ["low_battery", "weak_signal"]
+
+    client.post(f"{WEBHOOK}?group={trip.id}&phone=0400000002")
+    clock.forward(minutes=6)
+    sam = trip.member(trip.sam)
+    assert sam["status"] == "warning"
+    assert sam["issues"] == ["lost_connection", "missed_check_in", "low_battery", "weak_signal"]
+
+
+# The Telstra webhook
+
+def test_telstra_webhook_marks_the_member_until_they_check_in(client, trip, clock):
+    clock.forward(minutes=1)
+    reported = client.post(f"{WEBHOOK}?group={trip.id}", json={"phone": trip.sam})  # No login needed.
+    assert reported.status_code == 200
+    assert trip.member(trip.sam)["issues"] == ["lost_connection"]
+    assert trip.member(trip.andrew)["issues"] == []
+
+    clock.forward(seconds=10)
+    trip.check_in(trip.sam_auth)
+    assert trip.member(trip.sam)["issues"] == []
+
+
+def test_telstra_webhook_rejects_what_it_cannot_place(client, trip):
+    no_trip = client.post(WEBHOOK, json={"phone": trip.sam})
+    no_phone = client.post(f"{WEBHOOK}?group={trip.id}")
+    not_a_member = client.post(f"{WEBHOOK}?group={trip.id}&phone=0499999999")
+    assert no_trip.status_code == 404
+    assert no_phone.status_code == 400
+    assert not_a_member.status_code == 404
+
+
+# What only the leader may do
+
+def test_only_the_leader_starts_the_trip(client, group):
+    start = f"{group.url}/start"
+    assert client.post(start, headers=group.sam_auth).status_code == 403
+    assert client.post(start, headers=group.andrew_auth).json["state"] == "in_progress"
+    assert client.post(start, headers=group.andrew_auth).json["state"] == "in_progress"  # Twice is harmless.
+
+
+def test_only_the_leader_ends_the_trip(client, group):
+    end = f"{group.url}/end"
+    assert client.post(end, headers=group.andrew_auth).status_code == 409  # Not started yet.
+    client.post(f"{group.url}/start", headers=group.andrew_auth)
+    assert client.post(end, headers=group.sam_auth).status_code == 403
+    assert client.post(end, headers=group.andrew_auth).json["state"] == "ended"
+
+
+def test_only_the_leader_sets_the_check_in_interval(client, trip, clock):
+    interval = f"{trip.url}/check-in-interval"
+    as_sam = client.put(interval, headers=trip.sam_auth, json={"checkInMinutes": 1})
+    assert as_sam.status_code == 403
+    for bad in (0, 1441, 1.5, "5", None):
+        reply = client.put(interval, headers=trip.andrew_auth, json={"checkInMinutes": bad})
+        assert reply.status_code == 400, bad
+
+    changed = client.put(interval, headers=trip.andrew_auth, json={"checkInMinutes": 10})
+    assert changed.json["checkInMinutes"] == 10
+    clock.forward(minutes=9)  # Late under the old 5 minutes, on time under the new 10.
+    assert [m["status"] for m in trip.screen()["members"]] == ["ok", "ok"]
+
+
+def test_an_ended_trip_is_closed(client, trip, register, clock):
+    client.post(f"{trip.url}/end", headers=trip.andrew_auth)
+    clock.forward(minutes=60)  # Silence after the end is not an issue.
+    screen = trip.screen()
+    assert screen["state"] == "ended"
+    assert [m["status"] for m in screen["members"]] == [None, None]
+
+    _, late_auth = register("0400 000 003", "Late")
+    start = client.post(f"{trip.url}/start", headers=trip.andrew_auth)
+    interval = client.put(f"{trip.url}/check-in-interval", headers=trip.andrew_auth,
+                          json={"checkInMinutes": 5})
+    join = client.post("/api/groups/join", json={"joinCode": trip.join_code}, headers=late_auth)
+    assert start.status_code == 409
+    assert interval.status_code == 409
+    assert join.status_code == 409
+
+
+# Leaving, removing and deleting
+
+def test_a_member_can_leave(client, trip):
+    assert client.post(f"{trip.url}/leave", headers=trip.sam_auth).json == {"id": trip.id, "left": True}
+    assert client.get("/api/groups", headers=trip.sam_auth).json == {"groups": []}
+    assert client.get(trip.url, headers=trip.sam_auth).status_code == 403
+
+
+def test_the_leader_and_strangers_cannot_leave(client, trip, register):
+    _, stranger_auth = register("0400 000 003", "Stranger")
+    assert client.post(f"{trip.url}/leave", headers=trip.andrew_auth).status_code == 409
+    assert client.post(f"{trip.url}/leave", headers=stranger_auth).status_code == 403
+
+
+def test_the_leader_can_remove_a_member(client, trip):
+    members = f"{trip.url}/members"
+    assert client.delete(f"{members}/{trip.andrew}", headers=trip.sam_auth).status_code == 403
+    # The leader cannot remove themselves.
+    assert client.delete(f"{members}/{trip.andrew}", headers=trip.andrew_auth).status_code == 409
+    assert client.delete(f"{members}/0499999999", headers=trip.andrew_auth).status_code == 404
+
+    removed = client.delete(f"{members}/0400000002", headers=trip.andrew_auth)
+    assert removed.json == {"id": trip.id, "removed": trip.sam}
+    assert [m["phone"] for m in trip.screen()["members"]] == [trip.andrew]
+
+
+def test_only_the_leader_deletes_the_group(client, trip):
+    assert client.delete(trip.url, headers=trip.sam_auth).status_code == 403
+    assert client.delete(trip.url, headers=trip.andrew_auth).json == {"id": trip.id, "deleted": True}
+    assert client.get(trip.url, headers=trip.andrew_auth).status_code == 404
+    assert client.get("/api/groups", headers=trip.andrew_auth).json == {"groups": []}

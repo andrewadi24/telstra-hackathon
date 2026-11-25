@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Trip Safety API",
-    "version": "0.1",
-    "description": "Flask backend for the group hiking safety app.\n\n**Logging in:** register or log in under *Auth*. Both return a `token`. Everyone is identified by their **phone number** (stored as +61…). Click **Authorize** and paste it; Swagger then sends it as `Authorization: Bearer <token>` on every request. The server works out who you are from the token.\n\n**Choosing a trip:** the trip's group ID is in the URL, as `/groups/{groupId}/…`. You must be a member of it.\n\n**Public routes (no token):** health, register, login, the Telstra webhook and `/location`.\n\n**Errors** are always JSON: `{\"error\": \"what went wrong\"}`.\n\n**GPT-generated** in a route's title marks routes whose logic is still as generated in commit `1f327be`. Routes that have been reworked since are not marked."
+    "version": "0.2",
+    "description": "Flask backend for the group hiking safety app.\n\n**Logging in:** register or log in under *Auth*. Both return a `token`. Click **Authorize** and paste it; it is then sent as `Authorization: Bearer <token>`. The server works out who you are from the token. Everyone is identified by their **phone number** (stored as +61…).\n\n**Status:** each member of a trip in progress is `ok` or has a `warning`. A warning comes with `issues`:\n\n| Issue | Rule | Push alert? |\n|---|---|---|\n| `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |\n| `missed_check_in` | The last check-in is older than `checkInMinutes` plus 30 seconds | Yes |\n| `low_battery` | The last reported battery was 15% or less | No |\n| `weak_signal` | The last check-in reported `weak` or `none` signal | No |\n\nA member has no status (`null`) when the trip has not started or has ended. The whole rule book is `app/status.py`.\n\n**Push alerts** (`app/alerts.py`): when a member cannot be reached, they get \"Please check in\" straight away, and the rest of the group is told 2 minutes later.\n\n**Times** are Unix milliseconds. **Errors** are always JSON: `{\"error\": \"what went wrong\"}`."
   },
   "servers": [
     {
@@ -12,11 +12,16 @@
     },
     {
       "url": "https://hackathon.justinhadinata.com/api",
-      "description": "VPS (HTTPS). Health: https://hackathon.justinhadinata.com/api/health"
+      "description": "VPS (HTTPS)"
     },
     {
       "url": "http://31.220.63.39/api",
       "description": "VPS by IP (plain HTTP)"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
     }
   ],
   "tags": [
@@ -26,46 +31,39 @@
     },
     {
       "name": "Auth",
-      "description": "Phone + password accounts. Register and login both return a token to send as `Authorization: Bearer <token>`."
+      "description": "Phone + password accounts."
     },
     {
       "name": "Profile",
-      "description": "Your name and emergency contact. The name is used in every group you are in."
+      "description": "Your name and emergency contact."
     },
     {
       "name": "Push",
-      "description": "Register this device for push notifications. When an alert fires, the quiet hiker gets a nudge and the rest of the group is told. Sent through Expo."
+      "description": "Register this device for push notifications (sent through Expo)."
     },
     {
       "name": "Groups",
-      "description": "Create, join, start, end, leave and delete trips. A group is one trip."
+      "description": "A group is one trip. Create, join, list, leave and delete."
     },
     {
       "name": "Trip",
-      "description": "One trip, named by its group ID in the URL. You must be a member."
-    },
-    {
-      "name": "Incidents",
-      "description": "When someone goes quiet, the server opens an incident and escalates with push notifications: nudge the hiker (0 min) → alert the group (2 min) → 000 guidance to the group (10 min). A step is also recorded at 5 min for the emergency contact, but no SMS is sent."
+      "description": "One trip: its members and their status, check-ins, start and end."
     },
     {
       "name": "Telstra",
-      "description": "Calls from, or to, Telstra network APIs."
-    },
-    {
-      "name": "Testing",
-      "description": "Simulation helpers for the demo. Should not be public in production."
+      "description": "Network events from Telstra."
     }
   ],
   "paths": {
     "/health": {
       "get": {
+        "security": [],
         "tags": [
           "Health"
         ],
         "summary": "Health check",
         "operationId": "health",
-        "description": "Defined in `app/routes.py` → `health`.",
+        "description": "`app/routes.py` → `health`.",
         "responses": {
           "200": {
             "description": "Server is up",
@@ -77,18 +75,18 @@
               }
             }
           }
-        },
-        "security": []
+        }
       }
     },
     "/auth/register": {
       "post": {
+        "security": [],
         "tags": [
           "Auth"
         ],
         "summary": "Create an account (and log in)",
         "operationId": "register",
-        "description": "Creates the account and logs in: the reply is your profile plus a token, so there is no need to call login after. Australian numbers like 0412… are stored as +61412…. Defined in `app/authentication.py` → `register`.",
+        "description": "The reply is your profile plus a token, so there is no need to call login after. Australian numbers like 0412… are stored as +61412…. `app/authentication.py` → `register`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -118,7 +116,7 @@
                   "emergencyContactName": {
                     "type": "string",
                     "example": "Mum",
-                    "description": "Optional. Can be added later with PATCH /me."
+                    "description": "Optional."
                   },
                   "emergencyContactPhone": {
                     "type": "string",
@@ -145,6 +143,9 @@
             "description": "Bad phone number, short password or missing name",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "Enter your name (1 to 80 characters)."
                 }
@@ -155,24 +156,27 @@
             "description": "Phone number already registered",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "This phone number is already registered."
                 }
               }
             }
           }
-        },
-        "security": []
+        }
       }
     },
     "/auth/login": {
       "post": {
+        "security": [],
         "tags": [
           "Auth"
         ],
         "summary": "Log in",
         "operationId": "login",
-        "description": "Returns your profile and a session token valid for 30 days. Paste the token into **Authorize** to use it on this page. Defined in `app/authentication.py` → `login`.",
+        "description": "Returns your profile and a token valid for 30 days. Paste the token into **Authorize** to use it on this page. `app/authentication.py` → `login`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -190,7 +194,6 @@
                   },
                   "password": {
                     "type": "string",
-                    "minLength": 6,
                     "example": "secret123"
                   }
                 }
@@ -209,28 +212,20 @@
               }
             }
           },
-          "400": {
-            "description": "Bad phone number or password too short",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "Enter a phone number like 0412 345 678 or +61412345678."
-                }
-              }
-            }
-          },
           "401": {
             "description": "Wrong phone number or password",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "Wrong phone number or password."
                 }
               }
             }
           }
-        },
-        "security": []
+        }
       }
     },
     "/auth/logout": {
@@ -240,7 +235,7 @@
         ],
         "summary": "Log out",
         "operationId": "logout",
-        "description": "Needs the token (click **Authorize**). Deletes the session, so the token stops working, and stops push notifications to this device. Defined in `app/authentication.py` → `logout`.",
+        "description": "The token stops working, and push notifications to this device stop. `app/authentication.py` → `logout`.",
         "responses": {
           "200": {
             "description": "Logged out",
@@ -253,7 +248,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       }
@@ -265,7 +270,7 @@
         ],
         "summary": "My profile",
         "operationId": "getProfile",
-        "description": "Defined in `app/authentication.py` → `get_profile`.",
+        "description": "`app/authentication.py` → `get_profile`.",
         "responses": {
           "200": {
             "description": "Profile",
@@ -278,7 +283,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       },
@@ -288,7 +303,7 @@
         ],
         "summary": "Change my name or emergency contact",
         "operationId": "updateProfile",
-        "description": "Send only the fields to change. `null` clears an emergency contact field. A new name shows up in every group you are in. Defined in `app/authentication.py` → `update_profile`.",
+        "description": "Send only the fields to change. `null` clears an emergency contact field. A new name shows in every group you are in. `app/authentication.py` → `update_profile`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -331,6 +346,9 @@
             "description": "Nothing to change, or a bad value",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "The emergency contact must be someone else."
                 }
@@ -338,7 +356,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       }
@@ -350,7 +378,7 @@
         ],
         "summary": "Register this device for pushes",
         "operationId": "registerPushToken",
-        "description": "Call once after login. A device belongs to whoever logged in on it last, and logging out forgets it. Defined in `app/push.py` → `register_token`; sending is `dispatch` in the same file.",
+        "description": "Call once after login. A device belongs to whoever logged in on it last, and logging out forgets it. `app/push.py` → `register_token`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -386,6 +414,9 @@
             "description": "Not an Expo push token",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "Send the Expo push token, like ExponentPushToken[xxxx]."
                 }
@@ -393,7 +424,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       },
@@ -403,7 +444,7 @@
         ],
         "summary": "Stop pushes to this device",
         "operationId": "removePushToken",
-        "description": "For a \"turn off notifications\" switch. Logging out does this automatically. Defined in `app/push.py` → `remove_token`.",
+        "description": "For a \"turn off notifications\" switch. Logging out does this automatically. `app/push.py` → `remove_token`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -439,6 +480,9 @@
             "description": "Not an Expo push token",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "Send the Expo push token, like ExponentPushToken[xxxx]."
                 }
@@ -446,7 +490,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       }
@@ -458,10 +512,10 @@
         ],
         "summary": "List my groups",
         "operationId": "listGroups",
-        "description": "Needs the login token (click **Authorize**). Returns the groups of the logged-in user. Defined in `app/trip_api.py` → `list_groups`.",
+        "description": "`app/groups.py` → `list_groups`.",
         "responses": {
           "200": {
-            "description": "Groups this user belongs to",
+            "description": "The groups you belong to",
             "content": {
               "application/json": {
                 "schema": {
@@ -479,7 +533,17 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       },
@@ -489,7 +553,7 @@
         ],
         "summary": "Create a group",
         "operationId": "createGroup",
-        "description": "The logged-in user becomes the leader and the first member, under their profile name. The reply has the 8-character `joinCode` to share. Defined in `app/trip_api.py` → `create_group`.",
+        "description": "You become the leader and the first member. Share the `joinCode` in the reply. `app/groups.py` → `create_group`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -497,18 +561,13 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "groupName"
+                  "name"
                 ],
                 "properties": {
-                  "groupName": {
+                  "name": {
                     "type": "string",
                     "maxLength": 80,
                     "example": "Blue Mountains"
-                  },
-                  "requestId": {
-                    "type": "string",
-                    "description": "Optional 32-hex ID. Sending the same one twice returns the same group instead of making two.",
-                    "example": "cccccccccccccccccccccccccccccccc"
                   }
                 }
               }
@@ -516,34 +575,49 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Same requestId sent again; existing group returned",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Group"
-                }
-              }
-            }
-          },
           "201": {
             "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Group"
+                },
+                "example": {
+                  "id": "0c6d4960a0d94fc89739bde19012d196",
+                  "name": "Blue Mountains",
+                  "joinCode": "9E314DA1",
+                  "leaderPhone": "+61412345678",
+                  "state": "not_started",
+                  "checkInMinutes": 5
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
+            "description": "Missing or too-long name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Enter a group name (1 to 80 characters)."
+                }
+              }
+            }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           }
         }
       }
@@ -555,7 +629,7 @@
         ],
         "summary": "Join a group with its code",
         "operationId": "joinGroup",
-        "description": "Joins as the logged-in user, under their profile name. Joining twice is harmless. Defined in `app/trip_api.py` → `join_group`.",
+        "description": "Joining twice is harmless. Joining a trip that is in progress counts as your first check-in. `app/groups.py` → `join_group`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -568,7 +642,6 @@
                 "properties": {
                   "joinCode": {
                     "type": "string",
-                    "pattern": "^[0-9A-F]{8}$",
                     "example": "9E314DA1"
                   }
                 }
@@ -587,31 +660,137 @@
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "description": "Wrong code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "No group has that code."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip is over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This trip has ended."
+                }
+              }
+            }
           }
         }
       }
     },
     "/groups/{groupId}": {
+      "get": {
+        "tags": [
+          "Trip"
+        ],
+        "summary": "Trip screen: the group and every member's status",
+        "operationId": "getGroup",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
+          }
+        ],
+        "description": "Everything the trip screen shows. While the trip is in progress each member is `ok` or has a `warning` with a list of `issues`; otherwise `status` is null. The rules are in `app/status.py`. Route: `app/groups.py` → `trip_screen`.",
+        "responses": {
+          "200": {
+            "description": "The trip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not in this group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Join this group first."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "Groups"
         ],
         "summary": "Delete a group (leader only)",
         "operationId": "deleteGroup",
-        "description": "Only the leader (from the token). Drops the group's tables and memberships. Defined in `app/trip_api.py` → `delete_group`.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
+        "description": "Removes the group, its members and its alerts for everyone. `app/groups.py` → `delete_group`.",
         "responses": {
           "200": {
             "description": "Deleted",
@@ -625,47 +804,43 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "Trip"
-        ],
-        "summary": "Trip screen data",
-        "operationId": "getGroup",
-        "description": "Everything the trip screen shows: members with status, badges and alerts, plus the check-in schedule. Before the start and after the end, members are listed without monitoring. Reading this also runs the alert evaluation. Defined in `app/trip_api.py` → `group`, status logic in `app/monitoring.py` → `evaluate`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Group",
+            "description": "Not logged in: token missing, wrong or expired",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GroupDetail"
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
                 }
               }
             }
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "You are not the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the group leader can delete the group."
+                }
+              }
+            }
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
           }
         }
       }
@@ -673,16 +848,22 @@
     "/groups/{groupId}/start": {
       "post": {
         "tags": [
-          "Groups"
+          "Trip"
         ],
         "summary": "Start the trip (leader only)",
         "operationId": "startTrip",
-        "description": "Only the leader (from the token). Until a trip starts, check-ins, signal-loss reports and claims are refused with 409. Starting resets everyone's last-seen time to now. Defined in `app/trip_api.py` → `start_trip`.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
+        "description": "Monitoring begins. Starting counts as everyone's first check-in. `app/groups.py` → `start_trip`.",
         "responses": {
           "200": {
             "description": "Started (or already started)",
@@ -695,20 +876,53 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "The trip has already ended",
+            "description": "Not logged in: token missing, wrong or expired",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
-                  "error": "The trip has ended."
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the group leader can start the trip."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip is over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This trip has ended."
                 }
               }
             }
@@ -719,16 +933,22 @@
     "/groups/{groupId}/end": {
       "post": {
         "tags": [
-          "Groups"
+          "Trip"
         ],
         "summary": "End the trip (leader only)",
         "operationId": "endTrip",
-        "description": "Everyone is back: check-ins and alerts stop. The group and its members stay visible, marked \"Trip ended\". An ended trip cannot be restarted. Defined in `app/trip_api.py` → `end_trip`.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
+        "description": "Everyone is back: check-ins and alerts stop, and members no longer have a status. An ended trip cannot be restarted. `app/groups.py` → `end_trip`.",
         "responses": {
           "200": {
             "description": "Ended (or already ended)",
@@ -736,128 +956,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Group"
+                },
+                "example": {
+                  "id": "0c6d4960a0d94fc89739bde19012d196",
+                  "name": "Blue Mountains",
+                  "joinCode": "9E314DA1",
+                  "leaderPhone": "+61412345678",
+                  "state": "ended",
+                  "checkInMinutes": 5
                 }
               }
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "The trip has not started yet",
+            "description": "Not logged in: token missing, wrong or expired",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the group leader can end the trip."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not started yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
                   "error": "The trip has not started yet."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/leave": {
-      "post": {
-        "tags": [
-          "Groups"
-        ],
-        "summary": "Leave a group",
-        "operationId": "leaveGroup",
-        "description": "Removes you, your check-ins and your alerts from the group. The leader cannot leave; they delete the trip instead. Defined in `app/trip_api.py` → `leave_group`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Left",
-            "content": {
-              "application/json": {
-                "example": {
-                  "id": "0c6d4960a0d94fc89739bde19012d196",
-                  "left": true
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "You are the leader",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "The leader cannot leave. Delete the trip instead."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/members/{phone}": {
-      "delete": {
-        "tags": [
-          "Groups"
-        ],
-        "summary": "Remove a member (leader only)",
-        "operationId": "removeMember",
-        "description": "Removes that person, their check-ins and their alerts from the group. Defined in `app/trip_api.py` → `remove_member`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          },
-          {
-            "name": "phone",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Phone"
-            },
-            "description": "Phone number of the member to remove."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Removed",
-            "content": {
-              "application/json": {
-                "example": {
-                  "id": "0c6d4960a0d94fc89739bde19012d196",
-                  "removed": "+61412345678"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "description": "The leader cannot remove themselves",
-            "content": {
-              "application/json": {
-                "example": {
-                  "error": "The leader cannot be removed. Delete the trip instead."
                 }
               }
             }
@@ -870,14 +1028,20 @@
         "tags": [
           "Trip"
         ],
-        "summary": "Send a check-in",
+        "summary": "Check in",
         "operationId": "checkIn",
-        "description": "Records a check-in for the logged-in member. The phone sends one on each heartbeat, or queues them while offline and sends them later. Each `id` is accepted once; sending it again is safe. A check-in without a location keeps the member's last known location. Times before the trip started are refused. Defined in `app/trip_api.py` → `check_in`. Phone side: `mobile/src/tripClient.js`.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
+        "description": "\"I'm here.\" The phone sends this at least every `checkInMinutes`. The server records the time itself. Every field is optional: battery and signal are replaced by what is sent, and a check-in without a location keeps the last known one. A check-in clears `missed_check_in` and `lost_connection`. `app/groups.py` → `check_in`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -890,34 +1054,78 @@
         },
         "responses": {
           "200": {
-            "description": "Accepted",
+            "description": "Recorded",
             "content": {
               "application/json": {
                 "example": {
-                  "id": "test-1",
-                  "accepted": true
+                  "checkedInAt": 1795512300000,
+                  "checkInMinutes": 5,
+                  "nextCheckInDueAt": 1795512600000
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "409": {
-            "description": "The trip has not started, has ended, or this id was already used with different data",
+            "description": "A value is out of range",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
                 },
                 "example": {
-                  "error": "The trip has ended."
+                  "error": "battery must be a number from 0 to 100."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not in this group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Join this group first."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not started, or ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The trip is not in progress."
                 }
               }
             }
@@ -932,12 +1140,18 @@
         ],
         "summary": "Change how often members check in (leader only)",
         "operationId": "setCheckInInterval",
-        "description": "Sets the group's shared check-in schedule (the \"heartbeat\"). Everyone checks in at the same clock times. Defined in `app/trip_api.py` → `configure_check_in_interval`, schedule maths in `app/heartbeat.py`.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
+        "description": "A member gets the issue `missed_check_in` when their last check-in is older than this plus 30 seconds. `app/groups.py` → `set_check_in_interval`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -945,10 +1159,10 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "intervalMinutes"
+                  "checkInMinutes"
                 ],
                 "properties": {
-                  "intervalMinutes": {
+                  "checkInMinutes": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1440,
@@ -961,188 +1175,193 @@
         },
         "responses": {
           "200": {
-            "description": "New schedule",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Heartbeat"
+                  "$ref": "#/components/schemas/Group"
+                },
+                "example": {
+                  "id": "0c6d4960a0d94fc89739bde19012d196",
+                  "name": "Blue Mountains",
+                  "joinCode": "9E314DA1",
+                  "leaderPhone": "+61412345678",
+                  "state": "in_progress",
+                  "checkInMinutes": 10
                 }
               }
             }
           },
           "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/incidents/{incidentId}/claim": {
-      "post": {
-        "tags": [
-          "Incidents"
-        ],
-        "summary": "\"I'll handle this\"",
-        "operationId": "claimIncident",
-        "description": "The logged-in user takes ownership of the follow-up. Only possible once the alert reaches the group stage (2 minutes after it opens), and not for your own incident. Defined in `app/trip_api.py` → `claim`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          },
-          {
-            "$ref": "#/components/parameters/IncidentPath"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Claimed",
-            "content": {
-              "application/json": {
-                "example": {
-                  "incidentId": "…",
-                  "claimedBy": "+61412345678"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/incidents/{incidentId}/alerts": {
-      "get": {
-        "tags": [
-          "Incidents"
-        ],
-        "summary": "Alert history for an incident · GPT-generated",
-        "operationId": "incidentAlerts",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). Which alert stages have fired and who they went to. Defined in `app/trip_api.py` → `alert_history`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          },
-          {
-            "$ref": "#/components/parameters/IncidentPath"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Alerts in order",
-            "content": {
-              "application/json": {
-                "example": [
-                  {
-                    "stage": "nudge",
-                    "recipient": "hiker",
-                    "issued": 1795512592967,
-                    "message": "Please check in when you can.",
-                    "delivery": null,
-                    "phone": "+61491570152"
-                  }
-                ]
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/members/{phone}/mock-signals": {
-      "post": {
-        "tags": [
-          "Testing"
-        ],
-        "summary": "Fake Telstra signal evidence · GPT-generated",
-        "operationId": "mockSignals",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). Pretend Telstra said there is an outage, or that the location check passed or failed. Returns the member's new status. Defined in `app/trip_api.py` → `mock_signals`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
-          },
-          {
-            "name": "phone",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Phone"
-            },
-            "description": "Phone number of the member to change (any member of the selected group)."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "currentOutage": {
-                    "type": "boolean"
-                  },
-                  "verificationResult": {
-                    "type": "string",
-                    "enum": [
-                      "TRUE",
-                      "FALSE",
-                      "PARTIAL"
-                    ]
-                  },
-                  "expectedUntil": {
-                    "type": "integer",
-                    "nullable": true,
-                    "description": "When the hiker expects to be back in coverage (Unix ms)."
-                  }
-                }
-              },
-              "example": {
-                "currentOutage": true
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Member after the change",
+            "description": "Not a whole number from 1 to 1440",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Member"
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "checkInMinutes must be a whole number from 1 to 1440."
                 }
               }
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the group leader can change the check-in interval."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The trip is over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This trip has ended."
+                }
+              }
+            }
           }
         }
       }
     },
-    "/groups/{groupId}/members/{phone}/sandbox-signals": {
+    "/groups/{groupId}/leave": {
       "post": {
         "tags": [
-          "Testing"
+          "Groups"
         ],
-        "summary": "Pull real signal evidence from the Telstra sandbox · GPT-generated",
-        "operationId": "sandboxSignals",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). Needs TELSTRA_* settings on the server. Defined in `app/telstra_sandbox.py` → `read_signals`.",
+        "summary": "Leave a group",
+        "operationId": "leaveGroup",
         "parameters": [
           {
-            "$ref": "#/components/parameters/GroupIdPath"
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
+          }
+        ],
+        "description": "The leader cannot leave; they delete the group instead. `app/groups.py` → `leave_group`.",
+        "responses": {
+          "200": {
+            "description": "Left",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "0c6d4960a0d94fc89739bde19012d196",
+                  "left": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You are not in this group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Join this group first."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Unknown group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You are the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The leader cannot leave. Delete the group instead."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/members/{phone}": {
+      "delete": {
+        "tags": [
+          "Groups"
+        ],
+        "summary": "Remove a member (leader only)",
+        "operationId": "removeMember",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The group's `id`, from the group list or the reply to create or join."
           },
           {
             "name": "phone",
@@ -1151,88 +1370,108 @@
             "schema": {
               "$ref": "#/components/schemas/Phone"
             },
-            "description": "Phone number of the member to change (any member of the selected group)."
+            "description": "Phone number of the member to remove."
           }
         ],
+        "description": "`app/groups.py` → `remove_member`.",
         "responses": {
           "200": {
-            "description": "Member after the change"
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "0c6d4960a0d94fc89739bde19012d196",
+                  "removed": "+61498765432"
+                }
+              }
+            }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "Not logged in: token missing, wrong or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "This token is invalid or has expired. Log in again."
+                }
+              }
+            }
           },
-          "502": {
-            "description": "Telstra sandbox failed"
-          }
-        }
-      }
-    },
-    "/groups/{groupId}/members/{phone}/sandbox-subscription": {
-      "post": {
-        "tags": [
-          "Testing"
-        ],
-        "summary": "Subscribe to Telstra sandbox loss alerts · GPT-generated",
-        "operationId": "sandboxSubscription",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). Asks Telstra to call the webhook when this member's phone drops. Defined in `app/telstra_sandbox.py` → `subscribe`.",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/GroupIdPath"
+          "403": {
+            "description": "You are not the leader",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "Only the group leader can remove a member."
+                }
+              }
+            }
           },
-          {
-            "name": "phone",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/Phone"
-            },
-            "description": "Phone number of the member to change (any member of the selected group)."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Telstra's subscription response"
+          "404": {
+            "description": "No such group or member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "That person is not in this group."
+                }
+              }
+            }
           },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "502": {
-            "description": "Telstra sandbox failed"
+          "409": {
+            "description": "The leader cannot remove themselves",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The leader cannot be removed. Delete the group instead."
+                }
+              }
+            }
           }
         }
       }
     },
     "/webhooks/telstra_loss_of_connectivity": {
       "post": {
+        "security": [],
         "tags": [
           "Telstra"
         ],
-        "summary": "Telstra reports a phone lost connection · GPT-generated",
-        "operationId": "telstraLoss",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). Telstra calls this when a phone drops off the network, so it needs no token. `phone` is the number that lost connection. Marks that member as lost, which opens an incident. Not protected yet: anyone can call it. The callback URL registered with Telstra looks like `…/webhooks/telstra_loss_of_connectivity?group=<id>&phone=<number>`. Defined in `app/trip_api.py` → `loss`.",
+        "summary": "Telstra reports a phone lost connection",
+        "operationId": "telstraLostConnection",
         "parameters": [
           {
             "name": "group",
             "in": "query",
             "required": true,
-            "description": "The trip's group ID. It is part of the callback URL registered with Telstra.",
             "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{32}$"
-            }
+              "type": "string"
+            },
+            "description": "The trip's group ID. It is part of the callback URL registered with Telstra."
           },
           {
             "name": "phone",
             "in": "query",
             "required": false,
-            "description": "Alternative to phone in the body.",
             "schema": {
               "type": "string"
-            }
+            },
+            "description": "The phone that lost connection. May be sent in the JSON body instead."
           }
         ],
+        "description": "Gives that member the issue `lost_connection` until their next check-in. No login: Telstra is the caller, so anyone can call it. Subscribing numbers with Telstra and matching Telstra's real callback format are not built yet; today this is called by hand or by the demo page. `app/telstra.py` → `lost_connection`.",
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
@@ -1240,10 +1479,6 @@
                 "properties": {
                   "phone": {
                     "$ref": "#/components/schemas/Phone"
-                  },
-                  "observedAt": {
-                    "type": "integer",
-                    "description": "Unix milliseconds. Defaults to now."
                   }
                 }
               }
@@ -1262,25 +1497,54 @@
             }
           },
           "400": {
-            "description": "No valid `group` in the URL",
+            "description": "No phone named",
             "content": {
               "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
                 "example": {
-                  "error": "Invalid group ID."
+                  "error": "Say which phone lost connection: ?phone=<number>."
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown group, or the phone is not in it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "That person is not in this group."
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not started, or ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": "The trip is not in progress."
                 }
               }
             }
           }
-        },
-        "security": []
+        }
       },
       "get": {
+        "security": [],
         "tags": [
           "Telstra"
         ],
         "summary": "Telstra loss-of-connectivity webhook (GET)",
-        "operationId": "telstraLossStub",
-        "description": "The original webhook endpoint. Answers `{\"status\": \"ok\"}`, which is useful for checking the callback URL is reachable. The POST route records the event. Defined in `app/routes.py` → `telstra_loss_of_connectivity`.",
+        "operationId": "telstraWebhookCheck",
+        "description": "The original webhook endpoint. Answers `{\"status\": \"ok\"}`, which is useful for checking the callback URL is reachable. `app/routes.py` → `telstra_loss_of_connectivity`.",
         "responses": {
           "200": {
             "description": "Reachable",
@@ -1292,18 +1556,17 @@
               }
             }
           }
-        },
-        "security": []
+        }
       }
     },
     "/location/{phoneNumber}": {
       "get": {
+        "security": [],
         "tags": [
           "Telstra"
         ],
-        "summary": "Look up a phone's location (sandbox) · GPT-generated",
+        "summary": "Look up a phone's location (Telstra sandbox)",
         "operationId": "telstraLocation",
-        "description": "**GPT-generated** (first added in commit `1f327be`, edited since). ⚠️ Open to anyone and uses a token hard-coded in `app/routes.py` → `one_location`. Calls Telstra's sandbox location-retrieval API.",
         "parameters": [
           {
             "name": "phoneNumber",
@@ -1315,6 +1578,7 @@
             }
           }
         ],
+        "description": "⚠️ Open to anyone, and uses a Telstra token hard-coded in the source. Calls Telstra's sandbox location-retrieval API and passes the answer through. Nothing else in the backend uses it. `app/routes.py` → `one_location`.",
         "responses": {
           "200": {
             "description": "Telstra's response, passed through"
@@ -1322,8 +1586,7 @@
           "502": {
             "description": "Telstra unreachable or returned bad data"
           }
-        },
-        "security": []
+        }
       }
     }
   },
@@ -1332,95 +1595,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The `token` from POST /auth/login."
-      }
-    },
-    "parameters": {
-      "GroupIdPath": {
-        "name": "groupId",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{32}$"
-        },
-        "description": "The trip's group ID, from `id` in the group list or the reply to create/join."
-      },
-      "IncidentPath": {
-        "name": "incidentId",
-        "in": "path",
-        "required": true,
-        "description": "From `members[].incidentId` in GET /group.",
-        "schema": {
-          "type": "string"
-        }
-      }
-    },
-    "responses": {
-      "BadRequest": {
-        "description": "Invalid input",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "error": "A valid member ID is required."
-            }
-          }
-        }
-      },
-      "Unauthorized": {
-        "description": "Not logged in: token missing, wrong or expired",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "error": "This token is invalid or has expired. Log in again."
-            }
-          }
-        }
-      },
-      "Forbidden": {
-        "description": "Not allowed (not the leader, or not a member)",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "error": "Only the group leader can start the trip."
-            }
-          }
-        }
-      },
-      "NotFound": {
-        "description": "Not found",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "error": "Unknown group."
-            }
-          }
-        }
-      },
-      "Conflict": {
-        "description": "Wrong state (trip not started, already claimed, ID reused…)",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            },
-            "example": {
-              "error": "The trip has not started yet."
-            }
-          }
-        }
+        "description": "The `token` from register or login."
       }
     },
     "schemas": {
@@ -1433,238 +1608,10 @@
           }
         }
       },
-      "Group": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "example": "0c6d4960a0d94fc89739bde19012d196"
-          },
-          "name": {
-            "type": "string",
-            "example": "Blue Mountains"
-          },
-          "joinCode": {
-            "type": "string",
-            "example": "9E314DA1"
-          },
-          "leaderId": {
-            "type": "string",
-            "description": "The leader's phone number.",
-            "example": "+61412345678"
-          },
-          "startedAt": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Unix ms; null until the leader starts the trip."
-          },
-          "isDefault": {
-            "type": "boolean",
-            "description": "True for the old demo group."
-          },
-          "endedAt": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Unix ms; null until the leader ends the trip."
-          }
-        }
-      },
-      "Heartbeat": {
-        "type": "object",
-        "properties": {
-          "intervalMs": {
-            "type": "integer",
-            "example": 600000
-          },
-          "anchorAt": {
-            "type": "integer"
-          },
-          "slotAt": {
-            "type": "integer"
-          },
-          "nextAt": {
-            "type": "integer"
-          },
-          "graceMs": {
-            "type": "integer",
-            "example": 30000,
-            "description": "How long after a slot a check-in can arrive before it counts as missed."
-          },
-          "serverNow": {
-            "type": "integer",
-            "description": "Server clock, so phones can correct their own."
-          }
-        }
-      },
-      "CheckIn": {
-        "type": "object",
-        "required": [
-          "id",
-          "observedAt",
-          "signal"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "maxLength": 100,
-            "example": "test-1",
-            "description": "Unique per check-in; makes retries safe."
-          },
-          "observedAt": {
-            "type": "integer",
-            "description": "Unix milliseconds when measured.",
-            "example": 1795512592967
-          },
-          "signal": {
-            "type": "string",
-            "enum": [
-              "good",
-              "fair",
-              "weak",
-              "no_signal",
-              "unknown",
-              "connected"
-            ]
-          },
-          "battery": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100,
-            "nullable": true,
-            "example": 80
-          },
-          "location": {
-            "type": "object",
-            "nullable": true,
-            "properties": {
-              "latitude": {
-                "type": "number",
-                "example": -33.7
-              },
-              "longitude": {
-                "type": "number",
-                "example": 150.3
-              },
-              "accuracy": {
-                "type": "number"
-              },
-              "observedAt": {
-                "type": "integer"
-              }
-            }
-          },
-          "transport": {
-            "type": "string",
-            "example": "cellular"
-          },
-          "strengthPercent": {
-            "type": "number",
-            "nullable": true
-          },
-          "heartbeatAt": {
-            "type": "integer",
-            "description": "The scheduled slot this check-in answers."
-          }
-        }
-      },
-      "Member": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "The member's phone number.",
-            "example": "+61412345678"
-          },
-          "name": {
-            "type": "string"
-          },
-          "initials": {
-            "type": "string"
-          },
-          "avatarStatus": {
-            "type": "string",
-            "example": "ok"
-          },
-          "badgeLabel": {
-            "type": "string",
-            "example": "Waiting for check-in"
-          },
-          "badgeVariant": {
-            "type": "string"
-          },
-          "subtitle": {
-            "type": "string"
-          },
-          "lastSeenMinutes": {
-            "type": "integer"
-          },
-          "missedHeartbeats": {
-            "type": "integer"
-          },
-          "incidentId": {
-            "type": "string",
-            "nullable": true
-          },
-          "claimedBy": {
-            "type": "string",
-            "nullable": true,
-            "description": "Phone number of the member handling the incident."
-          },
-          "alerts": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "reason": {
-            "type": "string"
-          },
-          "telemetry": {
-            "type": "object"
-          }
-        }
-      },
-      "GroupDetail": {
-        "type": "object",
-        "properties": {
-          "groupId": {
-            "type": "string"
-          },
-          "groupName": {
-            "type": "string"
-          },
-          "joinCode": {
-            "type": "string"
-          },
-          "leaderId": {
-            "type": "string",
-            "description": "The leader's phone number.",
-            "example": "+61412345678"
-          },
-          "startedAt": {
-            "type": "integer",
-            "nullable": true
-          },
-          "heartbeat": {
-            "$ref": "#/components/schemas/Heartbeat"
-          },
-          "members": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Member"
-            }
-          },
-          "endedAt": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Unix ms; null until the leader ends the trip."
-          }
-        }
-      },
       "Phone": {
         "type": "string",
-        "description": "A phone number. This is how everyone is identified. Australian numbers can be written as 0412 345 678; they are stored as +61412345678.",
-        "example": "+61412345678"
+        "example": "+61412345678",
+        "description": "A phone number. Australian numbers can be written as 0412 345 678; they are stored as +61412345678."
       },
       "Profile": {
         "type": "object",
@@ -1674,8 +1621,7 @@
           },
           "name": {
             "type": "string",
-            "example": "Sam Lee",
-            "description": "Shown to your groups and used in alert messages."
+            "example": "Sam Lee"
           },
           "emergencyContactName": {
             "type": "string",
@@ -1685,8 +1631,8 @@
           "emergencyContactPhone": {
             "type": "string",
             "nullable": true,
-            "example": "+61412345678",
-            "description": "Stored on your profile. The backend never sends SMS, so nobody is contacted automatically."
+            "example": "+61498765432",
+            "description": "Stored only. The backend never contacts them."
           }
         }
       },
@@ -1700,23 +1646,228 @@
             "properties": {
               "token": {
                 "type": "string",
-                "example": "gY2Pwx9wypIpbdCYjj4gq_GV6ktzgoiSCy2oLrD35FU",
-                "description": "Send as `Authorization: Bearer <token>`."
+                "example": "gY2Pwx9wypIpbdCYjj4gq_GV6ktzgoiSCy2oLrD35FU"
               },
               "expiresAt": {
                 "type": "integer",
-                "example": 1798108227913,
-                "description": "Unix ms, 30 days after login."
+                "example": 1798108227913
               }
             }
           }
         ]
+      },
+      "Group": {
+        "type": "object",
+        "example": {
+          "id": "0c6d4960a0d94fc89739bde19012d196",
+          "name": "Blue Mountains",
+          "joinCode": "9E314DA1",
+          "leaderPhone": "+61412345678",
+          "state": "in_progress",
+          "checkInMinutes": 5
+        },
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "joinCode": {
+            "type": "string",
+            "description": "8 characters. Share it so others can join."
+          },
+          "leaderPhone": {
+            "$ref": "#/components/schemas/Phone"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_started",
+              "in_progress",
+              "ended"
+            ]
+          },
+          "checkInMinutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1440,
+            "description": "Everyone must check in at least this often."
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "example": {
+          "phone": "+61498765432",
+          "name": "Sam Lee",
+          "status": "warning",
+          "issues": [
+            "lost_connection",
+            "missed_check_in",
+            "low_battery"
+          ],
+          "lastCheckInAt": 1795512300000,
+          "battery": 5,
+          "location": {
+            "latitude": -33.7155,
+            "longitude": 150.3139,
+            "at": 1795512300000
+          }
+        },
+        "properties": {
+          "phone": {
+            "$ref": "#/components/schemas/Phone"
+          },
+          "name": {
+            "type": "string",
+            "description": "From their profile."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warning"
+            ],
+            "nullable": true,
+            "description": "`warning` if the member has any issue. `null` if the trip is not in progress."
+          },
+          "issues": {
+            "type": "array",
+            "description": "Most serious first. Empty unless `status` is `warning`.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "lost_connection",
+                "missed_check_in",
+                "low_battery",
+                "weak_signal"
+              ]
+            }
+          },
+          "lastCheckInAt": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Unix ms. Starting the trip counts as a check-in."
+          },
+          "battery": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "From the last check-in."
+          },
+          "location": {
+            "type": "object",
+            "nullable": true,
+            "description": "Last known position.",
+            "properties": {
+              "latitude": {
+                "type": "number"
+              },
+              "longitude": {
+                "type": "number"
+              },
+              "at": {
+                "type": "integer",
+                "description": "When this position was recorded. It can be older than `lastCheckInAt`."
+              }
+            }
+          }
+        }
+      },
+      "Trip": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Group"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          }
+        ],
+        "example": {
+          "id": "0c6d4960a0d94fc89739bde19012d196",
+          "name": "Blue Mountains",
+          "joinCode": "9E314DA1",
+          "leaderPhone": "+61412345678",
+          "state": "in_progress",
+          "checkInMinutes": 5,
+          "members": [
+            {
+              "phone": "+61498765432",
+              "name": "Sam Lee",
+              "status": "warning",
+              "issues": [
+                "lost_connection",
+                "missed_check_in",
+                "low_battery"
+              ],
+              "lastCheckInAt": 1795512300000,
+              "battery": 5,
+              "location": {
+                "latitude": -33.7155,
+                "longitude": 150.3139,
+                "at": 1795512300000
+              }
+            },
+            {
+              "phone": "+61412345678",
+              "name": "Andrew Swasti",
+              "status": "ok",
+              "issues": [],
+              "lastCheckInAt": 1795512840000,
+              "battery": 82,
+              "location": {
+                "latitude": -33.7125,
+                "longitude": 150.3119,
+                "at": 1795512840000
+              }
+            }
+          ]
+        }
+      },
+      "CheckIn": {
+        "type": "object",
+        "properties": {
+          "battery": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "example": 80
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "good",
+              "fair",
+              "weak",
+              "none"
+            ],
+            "example": "good"
+          },
+          "location": {
+            "type": "object",
+            "properties": {
+              "latitude": {
+                "type": "number",
+                "example": -33.7125
+              },
+              "longitude": {
+                "type": "number",
+                "example": 150.3119
+              }
+            }
+          }
+        }
       }
     }
-  },
-  "security": [
-    {
-      "bearerAuth": []
-    }
-  ]
+  }
 }

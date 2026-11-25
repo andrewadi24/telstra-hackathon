@@ -28,44 +28,34 @@ Production builds use the VPS configured in `mobile/eas.json`.
 
 ## Backend (Flask)
 
-The demo trip shares a five-minute heartbeat. With Expo Go in the foreground, each
-member samples on the same server-clock boundaries and queues the sample if offline.
-The Groups screen shows the current interval and next heartbeat, and refreshes member results as they arrive.
-Flask allows 30 seconds for delivery before marking a scheduled heartbeat missed.
-Andrew is the demo trip leader and the default Expo member (ID `4`). The app opens
-the default group while it exists. At the top, tap **Edit interval** beside **Heartbeat**,
-choose a preset or enter 1–1440 whole minutes, then tap **Save**. The back arrow
-opens the **Groups** list. Tap the group name to return to its members.
-The setting is stored with the trip. Other members see it on their next group refresh.
+A group is one trip. People register with a phone number and password, create or
+join a group with its code, and the leader starts the trip. While it is in
+progress each phone checks in at least every few minutes (5 by default).
 
-To create a group, open **Groups** using the back arrow or the bottom tab, then
-tap **Create group** and enter your name and a group name. Share the eight-character
-code shown in the group with the other hikers. They can tap **Join group**, enter
-their name and the code, and open the group. The creator can tap **Start trip**
-on its member screen. Members can join a trip after it starts. Each group has its
-own heartbeat interval, members and alerts. Joined groups are saved on the phone.
-The leader can select **Delete group** on its member screen and confirm to
-permanently remove the group and its trip history for everyone.
-The seeded default group has its own join code and supports the same leader
-actions. Startup adopts existing demo trip data and respects any prior deletion.
+Each member is `ok` or has a `warning` with a list of issues:
 
-### API sign-in
+| Issue | Rule | Push alert? |
+|---|---|---|
+| `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |
+| `missed_check_in` | The last check-in is older than the interval plus 30 seconds | Yes |
+| `low_battery` | The last reported battery was 15% or less | No |
+| `weak_signal` | The last check-in reported weak or no signal | No |
 
-Everyone is identified by their phone number (stored as `+61412345678`).
-`POST /api/auth/register` takes `{"phone", "password", "name"}` (plus an optional
-emergency contact) and `POST /api/auth/login` takes `{"phone", "password"}`. Both
-return a `token`. Every other route except health and the Telstra webhook needs
-`Authorization: Bearer <token>`; the server works out who is calling from it.
-Routes about one trip start with `/api/groups/<group_id>/`, and the caller must be a
-member of that group. Full reference: `/api/swagger` on any running server.
-Accounts are stored in the server's SQLite database; phone numbers are not verified by SMS.
+Where things are in `backend/app/`:
 
-To assess phone GPS against a real trip area, set `TRIP_AREA` in `backend/.env`
-to `latitude,longitude,radius_in_metres` and restart Flask. A fresh fix whose
-accuracy circle lies outside that area raises a possible-lost alert even while
-the phone is connected. The demo also supports simulated Telstra location evidence.
+| File | What it holds |
+|---|---|
+| `status.py` | The status rules above. The whole rule book. |
+| `groups.py` | Group and trip routes, including check-in |
+| `alerts.py` | The 15-second timer that sends push alerts |
+| `authentication.py` | Register, login, logout, profile |
+| `push.py` | Push-token routes and sending through Expo |
+| `telstra.py` | The Telstra loss-of-connectivity webhook |
+| `db.py` | The SQLite tables |
 
-Requires Python 3.11+.
+Every route except health, register, login and the Telstra webhook needs
+`Authorization: Bearer <token>`. Full reference: `/api/swagger` on any running server.
+Phone numbers are not verified by SMS, and the backend sends no SMS.
 
 ```bash
 cd backend

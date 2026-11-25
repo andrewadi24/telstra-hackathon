@@ -39,12 +39,9 @@ $SUDO chown -R "$DEPLOY_USER":"$DEPLOY_USER" /opt/telstra-hackathon
 rm -rf "$APP_DIR/.venv"
 
 if [ ! -f "$APP_DIR/.env" ]; then
-  echo "==> Creating $APP_DIR/.env (fill in real secrets later)"
+  echo "==> Creating $APP_DIR/.env"
   cat > "$APP_DIR/.env" <<EOF
-SECRET_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 CORS_ORIGINS=*
-TELSTRA_CLIENT_ID=
-TELSTRA_CLIENT_SECRET=
 EOF
   chmod 600 "$APP_DIR/.env"
 fi

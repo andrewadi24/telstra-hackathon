@@ -1,0 +1,88 @@
+"""Push alerts when a member cannot be reached.
+
+Every 15 seconds the server looks at each trip in progress. For a member with
+the issue lost_connection or missed_check_in:
+
+  1. straight away  -> "reminder": a push to that member, asking them to check in
+  2. 2 minutes later -> "group": a push to everyone else in the group
+
+Each alert is recorded in trip_alerts, so it is sent once. A check-in ends the
+problem, and a later problem starts again from step 1.
+"""
+import threading
+
+from . import push
+from .status import MINUTE, unreachable_since
+
+CHECK_EVERY_SECONDS = 15
+# Alert type -> how long the member must have been unreachable.
+ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
+
+
+def check_trips(database, now):
+    """Send the alerts that are due. Returns them as (group id, member phone, type)."""
+    sent, messages = [], []
+    with database.transaction() as q:
+        groups = q("SELECT * FROM trip_groups WHERE started_at IS NOT NULL AND ended_at IS NULL").fetchall()
+        for group in groups:
+            members = q("""SELECT m.*, u.name FROM trip_members m
+                           JOIN hike_users u ON u.phone = m.phone
+                           WHERE m.group_id = ?""", (group["id"],)).fetchall()
+            devices = q("""SELECT t.token, t.phone FROM hike_push_tokens t
+                           JOIN trip_members m ON m.phone = t.phone
+                           WHERE m.group_id = ?""", (group["id"],)).fetchall()
+            for member in members:
+                for alert_type in due_alerts(q, group, member, now):
+                    sent.append((group["id"], member["phone"], alert_type))
+                    messages += push_messages(group, member, alert_type, devices)
+    if messages:
+        push.send(database, messages)
+    return sent
+
+
+def due_alerts(q, group, member, now):
+    """The alert types to send for this member now. Each is recorded, so it is sent once."""
+    since = unreachable_since(group, member, now)
+    if since is None:
+        return []
+    due = []
+    for alert_type, delay in ALERT_DELAYS.items():
+        if now < since + delay:
+            continue
+        recorded = q("""INSERT OR IGNORE INTO trip_alerts (group_id, phone, type, problem_since, sent_at)
+                        VALUES (?,?,?,?,?)""", (group["id"], member["phone"], alert_type, since, now))
+        if recorded.rowcount == 1:  # 0 means it was already sent for this problem.
+            due.append(alert_type)
+    return due
+
+
+def push_messages(group, member, alert_type, devices):
+    """One push per device: the reminder goes to the member, the group alert to everyone else."""
+    if alert_type == "reminder":
+        title = "Please check in"
+        body = f"{group['name']}: your group hasn't heard from you."
+        recipients = [d for d in devices if d["phone"] == member["phone"]]
+    else:
+        title = f"{member['name']} can't be reached"
+        body = f"{group['name']}: open the trip to see their last location."
+        recipients = [d for d in devices if d["phone"] != member["phone"]]
+    data = {"groupId": group["id"], "phone": member["phone"], "type": alert_type}
+    return [
+        {"to": d["token"], "title": title, "body": body, "data": data, "sound": "default", "priority": "high"}
+        for d in recipients
+    ]
+
+
+def start_timer(app):
+    """Run check_trips in the background for as long as the server is up."""
+    database, clock = app.extensions["db"], app.config["CLOCK"]
+
+    def loop():
+        pause = threading.Event()
+        while not pause.wait(CHECK_EVERY_SECONDS):
+            try:
+                check_trips(database, clock())
+            except Exception:
+                app.logger.exception("Could not check trips for alerts")
+
+    threading.Thread(target=loop, name="trip-alerts", daemon=True).start()
