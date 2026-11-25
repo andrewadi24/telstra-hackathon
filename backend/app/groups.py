@@ -1,0 +1,252 @@
+"""Groups (a group is one trip): create, join, the trip screen, check-ins, start, end, leave.
+
+Every route needs a logged-in user. The rules for a member's status are in status.py.
+"""
+import secrets
+import uuid
+
+from flask import Blueprint, g, jsonify
+from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
+
+from .authentication import json_body, login_required, normalize_phone
+from .db import db, now_ms
+from .status import MINUTE, status_and_issues, trip_state
+
+groups = Blueprint("groups", __name__)
+
+SIGNALS = ("good", "fair", "weak", "none")
+
+
+# ---------- Helpers ----------
+
+def get_group(q, group_id):
+    group = q("SELECT * FROM trip_groups WHERE id=?", (group_id,)).fetchone()
+    if not group:
+        raise NotFound("Unknown group.")
+    return group
+
+
+def get_member(q, group_id, phone):
+    return q("SELECT * FROM trip_members WHERE group_id=? AND phone=?", (group_id, phone)).fetchone()
+
+
+def require_member(q, group, phone):
+    member = get_member(q, group["id"], phone)
+    if not member:
+        raise Forbidden("Join this group first.")
+    return member
+
+
+def require_leader(group, phone, action):
+    if phone != group["leader_phone"]:
+        raise Forbidden(f"Only the group leader can {action}.")
+
+
+def group_json(group):
+    return {"id": group["id"], "name": group["name"], "joinCode": group["join_code"],
+            "leaderPhone": group["leader_phone"], "state": trip_state(group),
+            "checkInMinutes": group["check_in_minutes"]}
+
+
+def member_json(group, member, now):
+    status, issues = status_and_issues(group, member, now)
+    location = None
+    if member["latitude"] is not None:
+        location = {"latitude": member["latitude"], "longitude": member["longitude"],
+                    "at": member["location_at"]}
+    return {"phone": member["phone"], "name": member["name"], "status": status, "issues": issues,
+            "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"], "location": location}
+
+
+def new_join_code(q):
+    while True:
+        code = secrets.token_hex(4).upper()
+        if not q("SELECT 1 FROM trip_groups WHERE join_code=?", (code,)).fetchone():
+            return code
+
+
+def remove_from_group(q, group_id, phone):
+    q("DELETE FROM trip_members WHERE group_id=? AND phone=?", (group_id, phone))
+    q("DELETE FROM trip_alerts WHERE group_id=? AND phone=?", (group_id, phone))
+
+
+# ---------- My groups ----------
+
+@groups.get("/groups")
+@login_required
+def list_groups():
+    with db().transaction() as q:
+        rows = q("""SELECT g.* FROM trip_groups g JOIN trip_members m ON m.group_id=g.id
+                    WHERE m.phone=? ORDER BY g.name""", (g.phone,)).fetchall()
+    return jsonify(groups=[group_json(row) for row in rows])
+
+
+@groups.post("/groups")
+@login_required
+def create_group():
+    """The caller becomes the leader and the first member."""
+    name = json_body().get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+        raise BadRequest("Enter a group name (1 to 80 characters).")
+    group_id = uuid.uuid4().hex
+    with db().transaction() as q:
+        q("INSERT INTO trip_groups (id, name, join_code, leader_phone) VALUES (?,?,?,?)",
+          (group_id, name.strip(), new_join_code(q), g.phone))
+        q("INSERT INTO trip_members (group_id, phone) VALUES (?,?)", (group_id, g.phone))
+        return jsonify(group_json(get_group(q, group_id))), 201
+
+
+@groups.post("/groups/join")
+@login_required
+def join_group():
+    code = json_body().get("joinCode")
+    if not isinstance(code, str) or not code.strip():
+        raise BadRequest("Enter the group's join code.")
+    with db().transaction() as q:
+        group = q("SELECT * FROM trip_groups WHERE join_code=?", (code.strip().upper(),)).fetchone()
+        if not group:
+            raise NotFound("No group has that code.")
+        if trip_state(group) == "ended":
+            raise Conflict("This trip has ended.")
+        if not get_member(q, group["id"], g.phone):
+            # Joining a trip that is already under way counts as a first check-in.
+            joined_at = now_ms() if trip_state(group) == "in_progress" else None
+            q("INSERT INTO trip_members (group_id, phone, last_check_in_at) VALUES (?,?,?)",
+              (group["id"], g.phone, joined_at))
+    return jsonify(group_json(group))
+
+
+# ---------- One group ----------
+
+@groups.get("/groups/<group_id>")
+@login_required
+def trip_screen(group_id):
+    """The trip and every member's status. This is what the trip screen shows."""
+    now = now_ms()
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_member(q, group, g.phone)
+        members = q("""SELECT m.*, u.name FROM trip_members m JOIN hike_users u ON u.phone=m.phone
+                       WHERE m.group_id=? ORDER BY u.name""", (group_id,)).fetchall()
+    return jsonify(**group_json(group), members=[member_json(group, member, now) for member in members])
+
+
+@groups.post("/groups/<group_id>/start")
+@login_required
+def start_trip(group_id):
+    """Monitoring begins. Starting counts as everyone's first check-in."""
+    now = now_ms()
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_leader(group, g.phone, "start the trip")
+        if trip_state(group) == "ended":
+            raise Conflict("This trip has ended.")
+        if trip_state(group) == "not_started":
+            q("UPDATE trip_groups SET started_at=? WHERE id=?", (now, group_id))
+            q("UPDATE trip_members SET last_check_in_at=? WHERE group_id=?", (now, group_id))
+        return jsonify(group_json(get_group(q, group_id)))
+
+
+@groups.post("/groups/<group_id>/end")
+@login_required
+def end_trip(group_id):
+    """Everyone is back: check-ins and alerts stop."""
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_leader(group, g.phone, "end the trip")
+        if trip_state(group) == "not_started":
+            raise Conflict("The trip has not started yet.")
+        if trip_state(group) == "in_progress":
+            q("UPDATE trip_groups SET ended_at=? WHERE id=?", (now_ms(), group_id))
+        return jsonify(group_json(get_group(q, group_id)))
+
+
+@groups.put("/groups/<group_id>/check-in-interval")
+@login_required
+def set_check_in_interval(group_id):
+    minutes = json_body().get("checkInMinutes")
+    if type(minutes) is not int or not 1 <= minutes <= 1440:
+        raise BadRequest("checkInMinutes must be a whole number from 1 to 1440.")
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_leader(group, g.phone, "change the check-in interval")
+        if trip_state(group) == "ended":
+            raise Conflict("This trip has ended.")
+        q("UPDATE trip_groups SET check_in_minutes=? WHERE id=?", (minutes, group_id))
+        return jsonify(group_json(get_group(q, group_id)))
+
+
+@groups.post("/groups/<group_id>/check-in")
+@login_required
+def check_in(group_id):
+    """ "I'm here": records the time, battery, signal and location of the caller.
+
+    Battery and signal are replaced by what is sent. A check-in without a
+    location keeps the last known one.
+    """
+    data = json_body()
+    battery, signal, location = data.get("battery"), data.get("signal"), data.get("location")
+    if battery is not None and (type(battery) not in (int, float) or not 0 <= battery <= 100):
+        raise BadRequest("battery must be a number from 0 to 100.")
+    if signal is not None and signal not in SIGNALS:
+        raise BadRequest("signal must be good, fair, weak or none.")
+    if location is not None:
+        valid = (isinstance(location, dict)
+                 and type(location.get("latitude")) in (int, float) and -90 <= location["latitude"] <= 90
+                 and type(location.get("longitude")) in (int, float) and -180 <= location["longitude"] <= 180)
+        if not valid:
+            raise BadRequest("location needs a latitude (-90 to 90) and a longitude (-180 to 180).")
+
+    now = now_ms()
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_member(q, group, g.phone)
+        if trip_state(group) != "in_progress":
+            raise Conflict("The trip is not in progress.")
+        q("""UPDATE trip_members SET last_check_in_at=?, lost_connection_at=NULL, battery=?, signal=?
+             WHERE group_id=? AND phone=?""",
+          (now, None if battery is None else round(battery), signal, group_id, g.phone))
+        if location:
+            q("UPDATE trip_members SET latitude=?, longitude=?, location_at=? WHERE group_id=? AND phone=?",
+              (location["latitude"], location["longitude"], now, group_id, g.phone))
+    minutes = group["check_in_minutes"]
+    return jsonify(checkedInAt=now, checkInMinutes=minutes, nextCheckInDueAt=now + minutes * MINUTE)
+
+
+@groups.post("/groups/<group_id>/leave")
+@login_required
+def leave_group(group_id):
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_member(q, group, g.phone)
+        if g.phone == group["leader_phone"]:
+            raise Conflict("The leader cannot leave. Delete the group instead.")
+        remove_from_group(q, group_id, g.phone)
+    return jsonify(id=group_id, left=True)
+
+
+@groups.delete("/groups/<group_id>/members/<phone>")
+@login_required
+def remove_member(group_id, phone):
+    phone = normalize_phone(phone)
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_leader(group, g.phone, "remove a member")
+        if phone == g.phone:
+            raise Conflict("The leader cannot be removed. Delete the group instead.")
+        if not get_member(q, group_id, phone):
+            raise NotFound("That person is not in this group.")
+        remove_from_group(q, group_id, phone)
+    return jsonify(id=group_id, removed=phone)
+
+
+@groups.delete("/groups/<group_id>")
+@login_required
+def delete_group(group_id):
+    with db().transaction() as q:
+        group = get_group(q, group_id)
+        require_leader(group, g.phone, "delete the group")
+        q("DELETE FROM trip_alerts WHERE group_id=?", (group_id,))
+        q("DELETE FROM trip_members WHERE group_id=?", (group_id,))
+        q("DELETE FROM trip_groups WHERE id=?", (group_id,))
+    return jsonify(id=group_id, deleted=True)
