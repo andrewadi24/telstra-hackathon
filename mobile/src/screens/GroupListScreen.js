@@ -1,12 +1,10 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { GroupsIcon, ScreenHeader } from '../components';
 import { colors } from '../theme/colors';
 
-export function randomId() {
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-}
+const TRIP_STATE_TEXT = { not_started: 'Waiting to start', in_progress: 'Trip started', ended: 'Trip ended' };
 
 export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile, onLogout }) {
   const [form, setForm] = useState(null);
@@ -14,7 +12,6 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile
   const [code, setCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const pending = useRef(null);
 
   async function submit() {
     if (saving) return;
@@ -26,11 +23,7 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile
     setError('');
     try {
       if (form === 'create') {
-        // The same request ID on a retry returns the same group instead of making a second one.
-        const key = groupName.trim();
-        if (!pending.current || pending.current.key !== key) pending.current = { key, id: randomId() };
-        await onCreate(key, pending.current.id);
-        pending.current = null;
+        await onCreate(groupName.trim());
       } else {
         await onJoin(code.trim().toUpperCase());
       }
@@ -63,7 +56,7 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile
             <GroupsIcon color={colors.primary} />
             <View style={styles.info}>
               <Text style={styles.name}>{group.name}</Text>
-              <Text style={styles.detail}>Code {group.joinCode} · {group.startedAt == null ? 'Waiting to start' : 'Trip started'}</Text>
+              <Text style={styles.detail}>Code {group.joinCode} · {TRIP_STATE_TEXT[group.state] ?? 'Waiting to start'}</Text>
             </View>
             <MaterialIcons name="chevron-right" size={24} color={colors.textSecondary} />
           </Pressable>

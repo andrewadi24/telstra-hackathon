@@ -164,7 +164,7 @@ export function GroupDetailScreen({
   groupName = 'Group Name',
   groupId,
   joinCode,
-  startedAt,
+  state,
   onStartTrip,
   onDeleteGroup,
   heartbeat,
@@ -269,7 +269,8 @@ export function GroupDetailScreen({
               <View style={styles.tripCard}>
                 <Text style={styles.tripText}>Group code  {joinCode}</Text>
                 <Text style={styles.tripDetail}>
-                  {startedAt == null ? 'Waiting for the leader to start the trip' : 'Trip started'}
+                  {state === 'ended' ? 'Trip ended'
+                    : state === 'in_progress' ? 'Trip started' : 'Waiting for the leader to start the trip'}
                 </Text>
                 {onStartTrip && (
                   <Pressable accessibilityRole="button" disabled={starting || confirmDelete} onPress={startTrip}
@@ -308,7 +309,7 @@ export function GroupDetailScreen({
               </View>
             )}
             {heartbeat && <HeartbeatIntervalSelector heartbeat={heartbeat} onChangeInterval={onChangeInterval}
-              started={!groupId || startedAt != null} />}
+              started={!groupId || state === 'in_progress'} />}
             <Text style={styles.sectionLabel}>Status</Text>
             <View style={styles.summaryRow}>
               <StatusSummaryCard
@@ -388,7 +389,7 @@ export function GroupDetailScreen({
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}
-                      showBadge={!groupId || startedAt != null}
+                      showBadge={!groupId || state === 'in_progress'}
                       showDivider={index < visibleMembers.length - 1}
                       onPress={onMemberPress ? () => onMemberPress(member) : undefined}
                       onBadgePress={() => setSelectedMember(member)}

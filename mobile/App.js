@@ -31,7 +31,7 @@ const NAV_ITEMS = [
 function GroupSession({ groupId, memberId, onUpdate }) {
   const trip = useTrip(groupId, memberId);
   const signature = JSON.stringify({ groupName: trip.groupName, heartbeat: trip.heartbeat,
-    joinCode: trip.joinCode, startedAt: trip.startedAt, members: trip.members,
+    joinCode: trip.joinCode, state: trip.state, members: trip.members,
     loading: trip.loading, error: trip.error });
   useEffect(() => {
     onUpdate(groupId, trip);
@@ -118,8 +118,8 @@ function MainApp({ profile }) {
     await ensureTelephonyPermission();
   }
 
-  async function createGroup(groupName, requestId) {
-    const group = await api('/groups', { groupName, requestId });
+  async function createGroup(name) {
+    const group = await api('/groups', { name });
     await askTripPermissions();
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
@@ -181,7 +181,7 @@ function MainApp({ profile }) {
             key={selectedGroupInfo?.id}
             {...(trip || { loading: true, members: [] })}
             onBack={() => setShowMembers(false)}
-            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderId === memberId
+            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderPhone === memberId
               ? () => deleteGroup(selectedGroupInfo)
               : undefined}
           />

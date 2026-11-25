@@ -56,19 +56,19 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
     Battery.isLowPowerModeEnabledAsync().catch(() => null),
   ]);
   const strength = network?.details?.strength;
-  let signal = 'unknown';
-  if (network?.isConnected === false) signal = 'no_signal';
+  // The server accepts good, fair, weak or none. With no strength reading the field is left out and
+  // the radio reading (telephony) decides. An unknown value must never be sent: the server refuses it.
+  let signal;
+  if (network?.isConnected === false) signal = 'none';
   else if (Number.isFinite(strength) && strength >= 0) {
     signal = strength < 30 ? 'weak' : strength < 65 ? 'fair' : 'good';
-  } else if (network?.isConnected) signal = 'connected';
+  }
   const id = heartbeatAt == null
     ? `${observedAt}-${Math.random().toString(36).slice(2)}`
     : `${heartbeatAt}-heartbeat`;
-  // The server rejects a null heartbeatAt, so a manual check-in leaves the field out.
+  // id, observedAt and heartbeatAt are bookkeeping for this phone's queue. The server does not read them.
   const sample = {
     id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
-    transport: network?.type ?? null,
-    strengthPercent: Number.isFinite(strength) && strength >= 0 ? strength : null,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
     // Plugged in (charging or full) is true, on battery is false, anything else is unknown.
     charging: batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL ? true
@@ -99,6 +99,12 @@ export async function clearUserData(memberId) {
   if (keys.length) await AsyncStorage.multiRemove(keys);
 }
 
+// Samples queued by older builds may carry signals the server no longer accepts.
+function serverSignal(signal) {
+  if (signal === 'no_signal') return 'none';
+  return ['good', 'fair', 'weak', 'none'].includes(signal) ? signal : undefined;
+}
+
 const flushing = new Map();
 export async function oldestQueuedAt(context) {
   const keys = (await AsyncStorage.getAllKeys()).filter(key => isMemberCheckIn(key, context));
@@ -120,13 +126,18 @@ async function sendPending(context) {
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
-    const { heartbeatAt, ...rest } = JSON.parse(value);
-    // Samples queued by an older build may carry heartbeatAt: null, which the server refuses.
-    const sample = heartbeatAt == null ? rest : { ...rest, heartbeatAt };
+    const { signal, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
+    const body = { signal: serverSignal(signal), location, battery, charging, lowPowerMode, telephony };
     // TEMP-CHECKIN-LOG: remove once the check-in body has been verified on a phone.
-    if (__DEV__) console.log('CHECKIN', JSON.stringify(sample));
-    const receipt = await api(`/groups/${context.groupId}/check-in`, sample, 'POST');
-    if (!receipt.accepted || receipt.id !== sample.id) throw new Error('Missing check-in receipt');
+    if (__DEV__) console.log('CHECKIN', JSON.stringify(body));
+    try {
+      await api(`/groups/${context.groupId}/check-in`, body, 'POST');
+    } catch (error) {
+      // The server will never accept this sample (trip ended or not running, group deleted, removed
+      // from the group), so drop it. Anything else (offline, 5xx, logged out) keeps it for a retry.
+      if (![400, 403, 404, 409].includes(error.status)) throw error;
+      if (__DEV__) console.warn('CHECKIN dropped:', error.status, error.message);
+    }
     await AsyncStorage.removeItem(key);
   }
 }
