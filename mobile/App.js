@@ -9,6 +9,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { clearSession, loadSession, subscribeSession } from './src/session';
+import { ensureTelephonyPermission } from './src/telephony';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
 import { api, clearUserData, discardGroupData } from './src/tripClient';
@@ -114,6 +115,7 @@ function MainApp({ profile }) {
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
+    ensureTelephonyPermission();
   }
 
   async function joinGroup(joinCode) {
@@ -121,6 +123,7 @@ function MainApp({ profile }) {
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
+    ensureTelephonyPermission();
   }
 
   async function deleteGroup({ id: groupId }) {
