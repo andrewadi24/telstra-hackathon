@@ -1,8 +1,9 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
+import { stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen } from './src/screens/GroupListScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -49,6 +50,7 @@ function MainApp({ profile }) {
   const [selectedGroup, setSelectedGroup] = useState(null);
   const groupsRevision = useRef(0);
   const previousGroups = useRef([]);
+  const serverAnswered = useRef(false);
   const [activeTab, setActiveTab] = useState('groups');
   const [showMembers, setShowMembers] = useState(true);
   const topInset = Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 44;
@@ -78,7 +80,10 @@ function MainApp({ profile }) {
       const revision = groupsRevision.current;
       try {
         const result = await api('/groups');
-        if (!stopped && revision === groupsRevision.current) setGroups(result.groups);
+        if (!stopped && revision === groupsRevision.current) {
+          serverAnswered.current = true;
+          setGroups(result.groups);
+        }
       } catch {
         // Keep the last list while offline.
       } finally {
@@ -105,6 +110,20 @@ function MainApp({ profile }) {
       discardGroupData(removedGroups).catch(() => {});
     }
   }, [groups, groupsKey, loadingGroups]);
+
+  // Keep the background heartbeat in step with the groups. Runs on every change that matters to it and
+  // when the app comes back on screen, which also picks up settings the user has just turned on.
+  const heartbeatGroups = JSON.stringify(groups.map(({ id, state, checkInMinutes }) => ({ id, state, checkInMinutes })));
+  useEffect(() => {
+    const sync = () => {
+      const list = JSON.parse(heartbeatGroups);
+      // An empty list only means "no groups" once the server has said so.
+      if (AppState.currentState === 'active' && (list.length || serverAnswered.current)) syncHeartbeat(memberId, list);
+    };
+    sync();
+    const subscription = AppState.addEventListener('change', sync);
+    return () => subscription.remove();
+  }, [heartbeatGroups, memberId, loadingGroups]);
 
   const openGroup = useCallback(id => {
     setSelectedGroup(id);
@@ -217,6 +236,11 @@ export default function App() {
     loadSession().then(stored => setSession(current => (current === undefined ? stored : current)));
     return unsubscribe;
   }, []);
+
+  // Logged out, or the session ended: the background heartbeat must not go on as this account.
+  useEffect(() => {
+    if (session === null) stopHeartbeat();
+  }, [session]);
 
   if (session === undefined) {
     return (

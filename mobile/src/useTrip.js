@@ -5,6 +5,7 @@ import * as Location from 'expo-location';
 import { hasLocationPermission } from './locationPermission';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { defaultClock, startHeartbeatClock } from './heartbeatClock';
+import { checkInNow, heartbeatRunning } from './heartbeatService';
 import { toMember } from './members';
 import { api, flushCheckIns, oldestQueuedAt, queueCheckIn } from './tripClient';
 
@@ -99,6 +100,9 @@ export function useTrip(groupId, memberId) {
 
   const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
     if (!mounted.current) return;
+    // The background service takes over every check-in while it runs, so there is only one sender. It
+    // keeps its own timing: only a manual check-in (no slot) has to be passed on.
+    if (heartbeatRunning() && (heartbeatAt != null || checkInNow(groupId))) return;
     startWatching.current?.();
     try {
       const fix = location.current;
@@ -122,7 +126,7 @@ export function useTrip(groupId, memberId) {
       }
     }
     await refresh();
-  }, [context, refresh]);
+  }, [context, groupId, refresh]);
 
   useEffect(() => { checkInRef.current = checkIn; }, [checkIn]);
 
