@@ -11,6 +11,7 @@ export function MemberListItem({
   badgeVariant = 'good',
   badgeLabel,
   stale = false,
+  showBadge = true,
   showDivider = false,
   onPress,
   onBadgePress,
@@ -33,11 +34,13 @@ export function MemberListItem({
           {stale ? <AlertTriangleIcon size={13} color={colors.warn} /> : null}
         </View>
       </View>
-      <StatusBadge
-        variant={badgeVariant}
-        label={badgeLabel}
-        onPress={onBadgePress}
-      />
+      {showBadge ? (
+        <StatusBadge
+          variant={badgeVariant}
+          label={badgeLabel}
+          onPress={onBadgePress}
+        />
+      ) : null}
     </View>
   );
 
