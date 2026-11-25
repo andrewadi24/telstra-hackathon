@@ -1,33 +1,52 @@
-"""Accounts: register, login, logout and the user's profile, stored in SQLite.
+"""Accounts: register, login, logout and the user's profile.
 
 Passwords are stored only as hashes. Login returns a random session token; the
 app sends it as "Authorization: Bearer <token>". Only a hash of the token is
 stored, so a copy of the database cannot be used to log in.
+
+Routes that need a logged-in user have @login_required above them. Inside such a
+route, g.phone is the caller's phone number.
 """
 import hashlib
 import re
 import secrets
 import sqlite3
+from functools import wraps
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, g, jsonify, request
 from werkzeug.exceptions import BadRequest, Conflict, Unauthorized
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from .db import db, now_ms
 
 SESSION_DAYS = 30
 
 auth = Blueprint("auth", __name__)
 
 
-def store():
-    return current_app.extensions["trip_store"]
-
-
-def now_ms():
-    return current_app.config["TRIP_CLOCK"]()
-
-
 def hash_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def bearer_token():
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer ") or not header[7:].strip():
+        raise Unauthorized("Send the token as 'Authorization: Bearer <token>'.")
+    return header[7:].strip()
+
+
+def login_required(route):
+    """Refuse the request with 401 unless it carries a valid login token. Sets g.phone."""
+    @wraps(route)
+    def guarded(*args, **kwargs):
+        with db().transaction() as q:
+            session = q("SELECT phone FROM hike_sessions WHERE token_hash=? AND expires_at>?",
+                        (hash_token(bearer_token()), now_ms())).fetchone()
+        if not session:
+            raise Unauthorized("This token is invalid or has expired. Log in again.")
+        g.phone = session["phone"]
+        return route(*args, **kwargs)
+    return guarded
 
 
 def normalize_phone(raw):
@@ -58,6 +77,15 @@ def json_body():
     return data if isinstance(data, dict) else {}
 
 
+def credentials(data):
+    phone, password = data.get("phone"), data.get("password")
+    if not isinstance(phone, str):
+        raise BadRequest("Phone number is required.")
+    if not isinstance(password, str) or len(password) < 6:
+        raise BadRequest("Password must be at least 6 characters.")
+    return normalize_phone(phone), password
+
+
 def profile_changes(data, name_required=False):
     """Validated profile columns from a request body. Only the fields that were sent."""
     changes = {}
@@ -85,36 +113,8 @@ def profile(q, phone):
             "emergencyContactPhone": row["emergency_phone"]}
 
 
-def credentials():
-    data = json_body()
-    phone, password = data.get("phone"), data.get("password")
-    if not isinstance(phone, str):
-        raise BadRequest("Phone number is required.")
-    if not isinstance(password, str) or len(password) < 6:
-        raise BadRequest("Password must be at least 6 characters.")
-    return normalize_phone(phone), password
-
-
-def bearer_token():
-    header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer ") or not header[7:].strip():
-        raise Unauthorized("Send the token as 'Authorization: Bearer <token>'.")
-    return header[7:].strip()
-
-
-def current_phone():
-    """The logged-in phone number for the request's bearer token. Raises 401 if missing, wrong or expired."""
-    token = bearer_token()
-    with store().transaction() as q:
-        row = q("SELECT phone FROM hike_sessions WHERE token_hash=? AND expires_at>?",
-                (hash_token(token), now_ms())).fetchone()
-    if not row:
-        raise Unauthorized("This token is invalid or has expired. Log in again.")
-    return row["phone"]
-
-
 def start_session(q, phone):
-    """Create a session in the open transaction and return the login response body."""
+    """Create a login session. Returns the token to give to the app."""
     token = secrets.token_urlsafe(32)
     now = now_ms()
     expires = now + SESSION_DAYS * 24 * 60 * 60 * 1000
@@ -122,19 +122,21 @@ def start_session(q, phone):
     q("DELETE FROM hike_push_tokens WHERE session NOT IN (SELECT token_hash FROM hike_sessions)")
     q("INSERT INTO hike_sessions (token_hash, phone, created_at, expires_at) VALUES (?,?,?,?)",
       (hash_token(token), phone, now, expires))
-    return {"token": token, "phone": phone, "expiresAt": expires}
+    return {"token": token, "expiresAt": expires}
 
 
 @auth.post("/auth/register")
 def register():
     """Create the account and log in straight away."""
-    phone, password = credentials()
-    details = profile_changes(json_body(), name_required=True)
+    data = json_body()
+    phone, password = credentials(data)
+    details = profile_changes(data, name_required=True)
     if details.get("emergency_phone") == phone:
         raise BadRequest("The emergency contact must be someone else.")
     try:
-        with store().transaction() as q:
-            q("""INSERT INTO hike_users (phone, password_hash, created_at, name, emergency_name, emergency_phone)
+        with db().transaction() as q:
+            q("""INSERT INTO hike_users
+                 (phone, password_hash, created_at, name, emergency_name, emergency_phone)
                  VALUES (?,?,?,?,?,?)""",
               (phone, generate_password_hash(password), now_ms(), details["name"],
                details.get("emergency_name"), details.get("emergency_phone")))
@@ -146,8 +148,8 @@ def register():
 
 @auth.post("/auth/login")
 def login():
-    phone, password = credentials()
-    with store().transaction() as q:
+    phone, password = credentials(json_body())
+    with db().transaction() as q:
         user = q("SELECT password_hash FROM hike_users WHERE phone=?", (phone,)).fetchone()
         if not user or not check_password_hash(user["password_hash"], password):
             raise Unauthorized("Wrong phone number or password.")
@@ -156,34 +158,32 @@ def login():
 
 
 @auth.post("/auth/logout")
+@login_required
 def logout():
-    current_phone()  # 401 unless the token is a live session.
     session = hash_token(bearer_token())
-    with store().transaction() as q:
+    with db().transaction() as q:
         q("DELETE FROM hike_sessions WHERE token_hash=?", (session,))
         q("DELETE FROM hike_push_tokens WHERE session=?", (session,))  # Stop pushes to this device.
     return jsonify(loggedOut=True)
 
 
 @auth.get("/me")
+@login_required
 def get_profile():
-    phone = current_phone()
-    with store().transaction() as q:
-        return jsonify(profile(q, phone))
+    with db().transaction() as q:
+        return jsonify(profile(q, g.phone))
 
 
 @auth.patch("/me")
+@login_required
 def update_profile():
     """Change the name or emergency contact. Send only the fields to change; null clears a contact field."""
-    phone = current_phone()
     changes = profile_changes(json_body())
     if not changes:
         raise BadRequest("Send name, emergencyContactName or emergencyContactPhone.")
-    if changes.get("emergency_phone") == phone:
+    if changes.get("emergency_phone") == g.phone:
         raise BadRequest("The emergency contact must be someone else.")
-    with store().transaction() as q:
+    with db().transaction() as q:
         for column, value in changes.items():  # Column names come from profile_changes, not the request.
-            q(f"UPDATE hike_users SET {column}=? WHERE phone=?", (value, phone))
-        if "name" in changes:
-            store().rename_member(q, phone, changes["name"])
-        return jsonify(profile(q, phone))
+            q(f"UPDATE hike_users SET {column}=? WHERE phone=?", (value, g.phone))
+        return jsonify(profile(q, g.phone))
