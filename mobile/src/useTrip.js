@@ -43,7 +43,7 @@ export function useTrip(groupId, memberId, legacyDemoMember) {
     const revision = scheduleRevision.current;
     try {
       const started = Date.now();
-      const data = await api('/group', undefined, 'GET', context);
+      const data = await api(`/groups/${groupId}`);
       // A poll started before a successful edit can still carry the old schedule.
       if (mounted.current && revision === scheduleRevision.current) {
         running.current = data.startedAt != null;
@@ -58,27 +58,27 @@ export function useTrip(groupId, memberId, legacyDemoMember) {
     } finally {
       busy.current = false;
     }
-  }, [context, groupId, syncHeartbeat]);
+  }, [groupId, syncHeartbeat]);
 
   const changeInterval = useCallback(async intervalMinutes => {
     const started = Date.now();
-    const heartbeat = await api('/group/heartbeat', { memberId, intervalMinutes }, 'PUT', context);
+    const heartbeat = await api(`/groups/${groupId}/check-in-interval`, { intervalMinutes }, 'PUT');
     if (mounted.current) {
       scheduleRevision.current += 1;
       if (running.current) syncHeartbeat(heartbeat, started);
       setGroup(previous => ({ ...previous, heartbeat }));
       setError(null);
     }
-  }, [context, memberId, syncHeartbeat]);
+  }, [groupId, syncHeartbeat]);
 
   const startTrip = useCallback(async () => {
-    const result = await api(`/groups/${groupId}/start`, { memberId }, 'POST', context);
+    const result = await api(`/groups/${groupId}/start`, undefined, 'POST');
     if (mounted.current) {
       scheduleRevision.current += 1;
       setGroup(previous => previous ? { ...previous, startedAt: result.startedAt } : previous);
       await refresh();
     }
-  }, [context, groupId, memberId, refresh]);
+  }, [groupId, refresh]);
 
   const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
     if (!mounted.current) return;
@@ -174,7 +174,7 @@ export function useTrip(groupId, memberId, legacyDemoMember) {
       buttons.push({ text: 'Claim follow-up', onPress: async () => {
         showing.current = false;
         try {
-          await api(`/incidents/${member.incidentId}/claim`, { memberId }, 'POST', context);
+          await api(`/groups/${groupId}/incidents/${member.incidentId}/claim`, undefined, 'POST');
         } catch (e) {
           Alert.alert('Unable to claim alert', e.message);
         }
@@ -185,7 +185,7 @@ export function useTrip(groupId, memberId, legacyDemoMember) {
     Alert.alert(member.name, details.filter(Boolean).join('\n\n'), buttons, {
       cancelable: true, onDismiss: () => { showing.current = false; },
     });
-  }, [group, checkIn, context, memberId, refresh]);
+  }, [group, checkIn, groupId, memberId, refresh]);
 
   useEffect(() => {
     if (showing.current || error || AppState.currentState !== 'active') return;

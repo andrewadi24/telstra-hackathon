@@ -17,7 +17,7 @@ function isMemberCheckIn(key, context) {
   return context.legacyDemoMember && key.startsWith('trip:check-in:') && key.includes(`:${context.memberId}:`);
 }
 
-export async function api(path, body, method = body ? 'POST' : 'GET', context) {
+export async function api(path, body, method = body ? 'POST' : 'GET') {
   await loadSession(); // Make sure the stored token has been read before the first request.
   const token = getToken();
   const controller = new AbortController();
@@ -28,7 +28,6 @@ export async function api(path, body, method = body ? 'POST' : 'GET', context) {
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(context?.groupId ? { 'X-Trip-Group-Id': context.groupId, 'X-Trip-Member-Id': context.memberId } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
@@ -68,8 +67,9 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
   const id = heartbeatAt == null
     ? `${observedAt}-${Math.random().toString(36).slice(2)}`
     : `${heartbeatAt}-heartbeat`;
+  // The server rejects a null heartbeatAt, so a manual check-in leaves the field out.
   const sample = {
-    id, observedAt, heartbeatAt, signal, location,
+    id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
     transport: network?.type ?? null,
     strengthPercent: Number.isFinite(strength) && strength >= 0 ? strength : null,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
@@ -111,8 +111,10 @@ async function sendPending(context) {
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
-    const sample = JSON.parse(value);
-    const receipt = await api(`/members/${context.memberId}/check-ins`, sample, 'POST', context);
+    const { heartbeatAt, ...rest } = JSON.parse(value);
+    // Samples queued by an older build may carry heartbeatAt: null, which the server refuses.
+    const sample = heartbeatAt == null ? rest : { ...rest, heartbeatAt };
+    const receipt = await api(`/groups/${context.groupId}/check-in`, sample, 'POST');
     if (!receipt.accepted || receipt.id !== sample.id) throw new Error('Missing check-in receipt');
     await AsyncStorage.removeItem(key);
   }

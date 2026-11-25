@@ -4,14 +4,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
-import { GroupListScreen, randomId } from './src/screens/GroupListScreen';
+import { GroupListScreen } from './src/screens/GroupListScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { clearSession, loadSession, subscribeSession } from './src/session';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
-import { api, discardGroupData, MEMBER_ID } from './src/tripClient';
+import { api, discardGroupData } from './src/tripClient';
 
 const NAV_ITEMS = [
   {
@@ -38,7 +38,9 @@ function GroupSession({ groupId, memberId, legacyDemoMember, onUpdate }) {
 }
 
 function MainApp({ profile }) {
-  const [memberId, setMemberId] = useState(null);
+  // Everyone is their phone number, and the server takes the caller from the token.
+  const memberId = profile.phone;
+  const groupsKey = `trip:joined-groups:${memberId}`;
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [sessions, setSessions] = useState({});
@@ -61,31 +63,21 @@ function MainApp({ profile }) {
     setSessions(previous => ({ ...previous, [id]: { memberId, trip: value } }));
   }, []);
 
+  // Show the last list for this account straight away, then let the server list replace it.
   useEffect(() => {
     let stopped = false;
-    async function initialize() {
-      let id = await AsyncStorage.getItem('trip:device-member-id');
-      if (!id) {
-        id = randomId();
-        await AsyncStorage.setItem('trip:device-member-id', id);
-      }
-      const cached = await AsyncStorage.getItem('trip:joined-groups');
-      if (!stopped) {
-        if (cached) setGroups(JSON.parse(cached));
-        setMemberId(id);
-      }
-    }
-    initialize().catch(() => { if (!stopped) setLoadingGroups(false); });
+    AsyncStorage.getItem(groupsKey).then(cached => {
+      if (cached && !stopped) setGroups(previous => previous.length ? previous : JSON.parse(cached));
+    }).catch(() => {});
     return () => { stopped = true; };
-  }, []);
+  }, [groupsKey]);
 
   useEffect(() => {
-    if (!memberId) return;
     let stopped = false;
     async function refreshGroups() {
       const revision = groupsRevision.current;
       try {
-        const result = await api(`/groups?memberId=${memberId}&demoMemberId=${encodeURIComponent(MEMBER_ID)}`);
+        const result = await api('/groups');
         if (!stopped && revision === groupsRevision.current) setGroups(result.groups);
       } catch {
         // Keep the last list while offline.
@@ -96,10 +88,11 @@ function MainApp({ profile }) {
     refreshGroups();
     const poll = setInterval(refreshGroups, 10_000);
     return () => { stopped = true; clearInterval(poll); };
-  }, [memberId]);
+  }, []);
 
   useEffect(() => {
-    if (memberId) AsyncStorage.setItem('trip:joined-groups', JSON.stringify(groups)).catch(() => {});
+    // Wait for the first server answer, so the empty starting list cannot overwrite the saved one.
+    if (!loadingGroups) AsyncStorage.setItem(groupsKey, JSON.stringify(groups)).catch(() => {});
     const currentIds = new Set(groups.map(group => group.id));
     const removedGroups = previousGroups.current.filter(group => !currentIds.has(group.id));
     previousGroups.current = groups;
@@ -111,29 +104,29 @@ function MainApp({ profile }) {
       });
       discardGroupData(removedGroups).catch(() => {});
     }
-  }, [groups, memberId]);
+  }, [groups, groupsKey, loadingGroups]);
 
   const openGroup = useCallback(id => {
     setSelectedGroup(id);
     setShowMembers(true);
   }, []);
 
-  async function createGroup(name, groupName, requestId) {
-    const group = await api('/groups', { name, groupName, memberId, requestId });
+  async function createGroup(groupName, requestId) {
+    const group = await api('/groups', { groupName, requestId });
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
   }
 
-  async function joinGroup(name, joinCode) {
-    const group = await api('/groups/join', { name, joinCode, memberId });
+  async function joinGroup(joinCode) {
+    const group = await api('/groups/join', { joinCode });
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
   }
 
-  async function deleteGroup({ id: groupId, memberId: actor = memberId }) {
-    await api(`/groups/${groupId}`, { memberId: actor }, 'DELETE', { groupId, memberId: actor });
+  async function deleteGroup({ id: groupId }) {
+    await api(`/groups/${groupId}`, undefined, 'DELETE');
     groupsRevision.current += 1;
     setGroups(previous => previous.filter(group => group.id !== groupId));
   }
@@ -167,7 +160,7 @@ function MainApp({ profile }) {
   return (
     <View style={[styles.container, { paddingTop: topInset }]}>
       <StatusBar style="light" />
-      {memberId && groups.map(group => (
+      {groups.map(group => (
         <GroupSession key={`${group.id}:${group.memberId ?? memberId}`} groupId={group.id}
           memberId={group.memberId ?? memberId} legacyDemoMember={Boolean(group.memberId)} onUpdate={updateSession} />
       ))}
@@ -189,7 +182,6 @@ function MainApp({ profile }) {
             onOpenGroup={openGroup}
             onCreate={createGroup}
             onJoin={joinGroup}
-            ready={Boolean(memberId)}
             profile={profile}
             onLogout={logOut}
           />

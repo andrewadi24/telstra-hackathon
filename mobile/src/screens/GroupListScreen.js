@@ -8,9 +8,8 @@ export function randomId() {
   return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 }
 
-export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready, profile, onLogout }) {
+export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile, onLogout }) {
   const [form, setForm] = useState(null);
-  const [name, setName] = useState('');
   const [groupName, setGroupName] = useState('');
   const [code, setCode] = useState('');
   const [saving, setSaving] = useState(false);
@@ -19,20 +18,21 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready, 
 
   async function submit() {
     if (saving) return;
-    if (!name.trim() || (form === 'create' ? !groupName.trim() : !code.trim())) {
-      setError('Complete both fields.');
+    if (form === 'create' ? !groupName.trim() : !code.trim()) {
+      setError(form === 'create' ? 'Enter a group name.' : 'Enter the group code.');
       return;
     }
     setSaving(true);
     setError('');
     try {
       if (form === 'create') {
-        const key = `${name.trim()}\n${groupName.trim()}`;
+        // The same request ID on a retry returns the same group instead of making a second one.
+        const key = groupName.trim();
         if (!pending.current || pending.current.key !== key) pending.current = { key, id: randomId() };
-        await onCreate(name.trim(), groupName.trim(), pending.current.id);
+        await onCreate(key, pending.current.id);
         pending.current = null;
       } else {
-        await onJoin(name.trim(), code.trim().toUpperCase());
+        await onJoin(code.trim().toUpperCase());
       }
       setForm(null);
     } catch (cause) {
@@ -70,19 +70,16 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready, 
         ))}
         {!form ? (
           <View style={styles.buttons}>
-            <Pressable accessibilityRole="button" disabled={!ready} onPress={() => chooseForm('create')} style={styles.button}>
+            <Pressable accessibilityRole="button" onPress={() => chooseForm('create')} style={styles.button}>
               <Text style={styles.buttonText}>Create group</Text>
             </Pressable>
-            <Pressable accessibilityRole="button" disabled={!ready} onPress={() => chooseForm('join')} style={styles.button}>
+            <Pressable accessibilityRole="button" onPress={() => chooseForm('join')} style={styles.button}>
               <Text style={styles.buttonText}>Join group</Text>
             </Pressable>
           </View>
         ) : (
           <View style={styles.form}>
             <Text style={styles.name}>{form === 'create' ? 'Create group' : 'Join group'}</Text>
-            <Text style={styles.detail}>Your name</Text>
-            <TextInput accessibilityLabel="Your name" value={name} onChangeText={setName} maxLength={80}
-              placeholder="Your name" placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
             <Text style={styles.detail}>{form === 'create' ? 'Group name' : 'Group code'}</Text>
             {form === 'create' ? (
               <TextInput accessibilityLabel="Group name" value={groupName} onChangeText={setGroupName} maxLength={80}
