@@ -388,6 +388,7 @@ export function GroupDetailScreen({
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}
+                      showBadge={!groupId || startedAt != null}
                       showDivider={index < visibleMembers.length - 1}
                       onPress={onMemberPress ? () => onMemberPress(member) : undefined}
                       onBadgePress={() => setSelectedMember(member)}

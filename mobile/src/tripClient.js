@@ -2,21 +2,20 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as Battery from 'expo-battery';
 import { API_URL } from './config';
+import { clearSession, getToken, loadSession } from './session';
 
-// Each Expo session represents one member of the shared demonstration trip.
-export const MEMBER_ID = process.env.EXPO_PUBLIC_MEMBER_ID || '4';
-function queuePrefix({ groupId, memberId, legacyDemoMember }) {
-  return legacyDemoMember
-    ? `trip:check-in:${memberId}:`
-    : `trip:group:${groupId}:check-in:${memberId}:`;
+// Everything saved on the phone for a trip is keyed by group and member (the logged-in phone number).
+function queuePrefix({ groupId, memberId }) {
+  return `trip:group:${groupId}:check-in:${memberId}:`;
 }
 
 function isMemberCheckIn(key, context) {
-  if (key.startsWith(queuePrefix(context))) return true;
-  return context.legacyDemoMember && key.startsWith('trip:check-in:') && key.includes(`:${context.memberId}:`);
+  return key.startsWith(queuePrefix(context));
 }
 
-export async function api(path, body, method = body ? 'POST' : 'GET', context) {
+export async function api(path, body, method = body ? 'POST' : 'GET') {
+  await loadSession(); // Make sure the stored token has been read before the first request.
+  const token = getToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
@@ -24,13 +23,21 @@ export async function api(path, body, method = body ? 'POST' : 'GET', context) {
       method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
-        ...(context?.groupId ? { 'X-Trip-Group-Id': context.groupId, 'X-Trip-Member-Id': context.memberId } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `Server returned ${response.status}`);
+    if (!response.ok) {
+      // A 401 on a request that carried our token means the session is over. Only clear it if it is
+      // still the same token, so a late reply cannot log out a newer login. A wrong password on
+      // /auth/login sends no token, so it never reaches this branch.
+      if (response.status === 401 && token && getToken() === token) await clearSession();
+      const error = new Error(result.error || `Server returned ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return result;
   } finally {
     clearTimeout(timeout);
@@ -39,9 +46,7 @@ export async function api(path, body, method = body ? 'POST' : 'GET', context) {
 
 export async function queueCheckIn(location, observedAt, heartbeatAt, context, canSave) {
   // A restart or a clock correction can revisit a boundary. Keep the original sample.
-  const marker = context.legacyDemoMember
-    ? `trip:last-heartbeat:${context.memberId}`
-    : `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
+  const marker = `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
   if (heartbeatAt != null && Number(await AsyncStorage.getItem(marker)) >= heartbeatAt) return;
   const [network, battery] = await Promise.all([
     NetInfo.fetch().catch(() => null),
@@ -56,8 +61,9 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
   const id = heartbeatAt == null
     ? `${observedAt}-${Math.random().toString(36).slice(2)}`
     : `${heartbeatAt}-heartbeat`;
+  // The server rejects a null heartbeatAt, so a manual check-in leaves the field out.
   const sample = {
-    id, observedAt, heartbeatAt, signal, location,
+    id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
     transport: network?.type ?? null,
     strengthPercent: Number.isFinite(strength) && strength >= 0 ? strength : null,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
@@ -70,10 +76,17 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
 
 export async function discardGroupData(groups) {
   const prefixes = groups.map(group => `trip:group:${group.id}:`);
-  const removedDefault = groups.some(group => group.isDefault);
-  if (removedDefault) prefixes.push('trip:check-in:', 'trip:last-heartbeat:');
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => prefixes.some(prefix => key.startsWith(prefix)));
+  if (keys.length) await AsyncStorage.multiRemove(keys);
+}
+
+// On logout: forget this account's queued check-ins, heartbeat markers, clock and cached group list.
+export async function clearUserData(memberId) {
   const keys = (await AsyncStorage.getAllKeys()).filter(key =>
-    prefixes.some(prefix => key.startsWith(prefix)) || (removedDefault && key === 'trip:heartbeat-clock')
+    key === `trip:joined-groups:${memberId}` ||
+    (key.startsWith('trip:group:') && (key.includes(`:check-in:${memberId}:`) ||
+      key.endsWith(`:last-heartbeat:${memberId}`) || key.endsWith(`:heartbeat-clock:${memberId}`) ||
+      key.endsWith(`:started-check-in:${memberId}`)))
   );
   if (keys.length) await AsyncStorage.multiRemove(keys);
 }
@@ -99,8 +112,10 @@ async function sendPending(context) {
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
-    const sample = JSON.parse(value);
-    const receipt = await api(`/members/${context.memberId}/check-ins`, sample, 'POST', context);
+    const { heartbeatAt, ...rest } = JSON.parse(value);
+    // Samples queued by an older build may carry heartbeatAt: null, which the server refuses.
+    const sample = heartbeatAt == null ? rest : { ...rest, heartbeatAt };
+    const receipt = await api(`/groups/${context.groupId}/check-in`, sample, 'POST');
     if (!receipt.accepted || receipt.id !== sample.id) throw new Error('Missing check-in receipt');
     await AsyncStorage.removeItem(key);
   }

@@ -1,14 +1,17 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
-import { GroupListScreen, randomId } from './src/screens/GroupListScreen';
+import { GroupListScreen } from './src/screens/GroupListScreen';
+import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
+import { RegisterScreen } from './src/screens/RegisterScreen';
+import { clearSession, loadSession, subscribeSession } from './src/session';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
-import { api, discardGroupData, MEMBER_ID } from './src/tripClient';
+import { api, clearUserData, discardGroupData } from './src/tripClient';
 
 const NAV_ITEMS = [
   {
@@ -23,19 +26,21 @@ const NAV_ITEMS = [
   },
 ];
 
-function GroupSession({ groupId, memberId, legacyDemoMember, onUpdate }) {
-  const trip = useTrip(groupId, memberId, legacyDemoMember);
+function GroupSession({ groupId, memberId, onUpdate }) {
+  const trip = useTrip(groupId, memberId);
   const signature = JSON.stringify({ groupName: trip.groupName, heartbeat: trip.heartbeat,
     joinCode: trip.joinCode, startedAt: trip.startedAt, members: trip.members,
     loading: trip.loading, error: trip.error });
   useEffect(() => {
-    onUpdate(groupId, memberId, trip);
-  }, [groupId, memberId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onMemberPress, trip.onRetry]);
+    onUpdate(groupId, trip);
+  }, [groupId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onMemberPress, trip.onRetry]);
   return null;
 }
 
-export default function App() {
-  const [memberId, setMemberId] = useState(null);
+function MainApp({ profile }) {
+  // Everyone is their phone number, and the server takes the caller from the token.
+  const memberId = profile.phone;
+  const groupsKey = `trip:joined-groups:${memberId}`;
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
   const [sessions, setSessions] = useState({});
@@ -49,40 +54,28 @@ export default function App() {
   const selectedGroupInfo = selectedGroup
     ? groups.find(group => group.id === selectedGroup)
     : groups.find(group => group.isDefault);
-  const selectedMemberId = selectedGroupInfo?.memberId ?? memberId;
-  const session = sessions[selectedGroupInfo?.id];
-  const trip = session?.memberId === selectedMemberId ? session?.trip : undefined;
+  const trip = sessions[selectedGroupInfo?.id];
   const viewingMembers = showMembers && (Boolean(selectedGroupInfo) || loadingGroups);
 
-  const updateSession = useCallback((id, memberId, value) => {
-    setSessions(previous => ({ ...previous, [id]: { memberId, trip: value } }));
+  const updateSession = useCallback((id, value) => {
+    setSessions(previous => ({ ...previous, [id]: value }));
   }, []);
 
+  // Show the last list for this account straight away, then let the server list replace it.
   useEffect(() => {
     let stopped = false;
-    async function initialize() {
-      let id = await AsyncStorage.getItem('trip:device-member-id');
-      if (!id) {
-        id = randomId();
-        await AsyncStorage.setItem('trip:device-member-id', id);
-      }
-      const cached = await AsyncStorage.getItem('trip:joined-groups');
-      if (!stopped) {
-        if (cached) setGroups(JSON.parse(cached));
-        setMemberId(id);
-      }
-    }
-    initialize().catch(() => { if (!stopped) setLoadingGroups(false); });
+    AsyncStorage.getItem(groupsKey).then(cached => {
+      if (cached && !stopped) setGroups(previous => previous.length ? previous : JSON.parse(cached));
+    }).catch(() => {});
     return () => { stopped = true; };
-  }, []);
+  }, [groupsKey]);
 
   useEffect(() => {
-    if (!memberId) return;
     let stopped = false;
     async function refreshGroups() {
       const revision = groupsRevision.current;
       try {
-        const result = await api(`/groups?memberId=${memberId}&demoMemberId=${encodeURIComponent(MEMBER_ID)}`);
+        const result = await api('/groups');
         if (!stopped && revision === groupsRevision.current) setGroups(result.groups);
       } catch {
         // Keep the last list while offline.
@@ -93,10 +86,11 @@ export default function App() {
     refreshGroups();
     const poll = setInterval(refreshGroups, 10_000);
     return () => { stopped = true; clearInterval(poll); };
-  }, [memberId]);
+  }, []);
 
   useEffect(() => {
-    if (memberId) AsyncStorage.setItem('trip:joined-groups', JSON.stringify(groups)).catch(() => {});
+    // Wait for the first server answer, so the empty starting list cannot overwrite the saved one.
+    if (!loadingGroups) AsyncStorage.setItem(groupsKey, JSON.stringify(groups)).catch(() => {});
     const currentIds = new Set(groups.map(group => group.id));
     const removedGroups = previousGroups.current.filter(group => !currentIds.has(group.id));
     previousGroups.current = groups;
@@ -108,29 +102,29 @@ export default function App() {
       });
       discardGroupData(removedGroups).catch(() => {});
     }
-  }, [groups, memberId]);
+  }, [groups, groupsKey, loadingGroups]);
 
   const openGroup = useCallback(id => {
     setSelectedGroup(id);
     setShowMembers(true);
   }, []);
 
-  async function createGroup(name, groupName, requestId) {
-    const group = await api('/groups', { name, groupName, memberId, requestId });
+  async function createGroup(groupName, requestId) {
+    const group = await api('/groups', { groupName, requestId });
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
   }
 
-  async function joinGroup(name, joinCode) {
-    const group = await api('/groups/join', { name, joinCode, memberId });
+  async function joinGroup(joinCode) {
+    const group = await api('/groups/join', { joinCode });
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
   }
 
-  async function deleteGroup({ id: groupId, memberId: actor = memberId }) {
-    await api(`/groups/${groupId}`, { memberId: actor }, 'DELETE', { groupId, memberId: actor });
+  async function deleteGroup({ id: groupId }) {
+    await api(`/groups/${groupId}`, undefined, 'DELETE');
     groupsRevision.current += 1;
     setGroups(previous => previous.filter(group => group.id !== groupId));
   }
@@ -150,6 +144,13 @@ export default function App() {
     return () => subscription.remove();
   }, [activeTab, viewingMembers]);
 
+  async function logOut() {
+    // Tell the server first so it forgets this device's push token. A failure must not trap the user.
+    try { await api('/auth/logout', undefined, 'POST'); } catch {}
+    await clearSession(); // This unmounts the app, so the trip hooks stop before their data is cleared.
+    await clearUserData(memberId).catch(() => {});
+  }
+
   function selectTab(tab) {
     if (tab === 'groups') setShowMembers(false);
     setActiveTab(tab);
@@ -158,9 +159,8 @@ export default function App() {
   return (
     <View style={[styles.container, { paddingTop: topInset }]}>
       <StatusBar style="light" />
-      {memberId && groups.map(group => (
-        <GroupSession key={`${group.id}:${group.memberId ?? memberId}`} groupId={group.id}
-          memberId={group.memberId ?? memberId} legacyDemoMember={Boolean(group.memberId)} onUpdate={updateSession} />
+      {groups.map(group => (
+        <GroupSession key={group.id} groupId={group.id} memberId={memberId} onUpdate={updateSession} />
       ))}
       <View style={styles.content}>
         {activeTab === 'maps' ? (
@@ -170,7 +170,7 @@ export default function App() {
             key={selectedGroupInfo?.id}
             {...(trip || { loading: true, members: [] })}
             onBack={() => setShowMembers(false)}
-            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderId === selectedMemberId
+            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderId === memberId
               ? () => deleteGroup(selectedGroupInfo)
               : undefined}
           />
@@ -180,7 +180,8 @@ export default function App() {
             onOpenGroup={openGroup}
             onCreate={createGroup}
             onJoin={joinGroup}
-            ready={Boolean(memberId)}
+            profile={profile}
+            onLogout={logOut}
           />
         )}
       </View>
@@ -194,7 +195,42 @@ export default function App() {
   );
 }
 
+// Decides between the login screens and the app. `undefined` means the stored session is still loading.
+export default function App() {
+  const [session, setSession] = useState(undefined);
+  const [authScreen, setAuthScreen] = useState('login');
+
+  useEffect(() => {
+    const unsubscribe = subscribeSession(setSession);
+    // A login that finished while the stored session was loading wins over the stored value.
+    loadSession().then(stored => setSession(current => (current === undefined ? stored : current)));
+    return unsubscribe;
+  }, []);
+
+  if (session === undefined) {
+    return (
+      <View style={styles.loading}>
+        <StatusBar style="light" />
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+  if (!session) {
+    return (
+      <>
+        <StatusBar style="light" />
+        {authScreen === 'login'
+          ? <LoginScreen onShowRegister={() => setAuthScreen('register')} />
+          : <RegisterScreen onShowLogin={() => setAuthScreen('login')} />}
+      </>
+    );
+  }
+  // Keyed by phone so nothing from a previous account carries over.
+  return <MainApp key={session.profile.phone} profile={session.profile} />;
+}
+
 const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   container: {
     flex: 1,
     backgroundColor: colors.surface,

@@ -49,7 +49,7 @@ def normalize_phone(raw):
         if not re.fullmatch(r"\+61[23478][0-9]{8}", phone):
             raise BadRequest("Enter an Australian mobile or landline, like 0412 345 678.")
     elif not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
-        raise BadRequest("Enter a phone number like 0412 345 678, or +<country code> for other countries.")
+        raise BadRequest("Enter a valid phone number.")
     return phone
 
 
