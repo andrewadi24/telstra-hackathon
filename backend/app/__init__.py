@@ -18,16 +18,21 @@ def create_app(config_class: type[Config] = Config) -> Flask:
         unknown_route = isinstance(error, NotFound) and error.description == NotFound.description
         return jsonify(error="No such API route." if unknown_route else error.description), error.code
 
+    from . import alerts
     from .authentication import auth
+    from .db import Database, system_clock
     from .docs import docs
+    from .groups import groups
     from .push import push
     from .routes import api
-    from .trip_api import setup_monitoring, trip
+    from .telstra import telstra
 
-    app.register_blueprint(api, url_prefix="/api")
-    app.register_blueprint(trip, url_prefix="/api")
-    app.register_blueprint(docs, url_prefix="/api")
-    app.register_blueprint(auth, url_prefix="/api")
-    app.register_blueprint(push, url_prefix="/api")
-    setup_monitoring(app)
+    app.config.setdefault("CLOCK", system_clock)
+    app.extensions["db"] = Database(app.config.get("DATABASE") or f"{app.instance_path}/trip.sqlite3")
+
+    for blueprint in (api, auth, push, groups, telstra, docs):
+        app.register_blueprint(blueprint, url_prefix="/api")
+
+    if not app.testing:
+        alerts.start_timer(app)
     return app
