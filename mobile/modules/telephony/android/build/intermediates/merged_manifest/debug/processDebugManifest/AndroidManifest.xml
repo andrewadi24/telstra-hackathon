@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="expo.modules.telephony" >
+
+    <uses-sdk android:minSdkVersion="24" />
+    <!--
+       Needed to read ServiceState (in service / emergency only / ...). It is a
+       runtime ("dangerous") permission: declaring it here only makes it
+       requestable. The user still has to grant it.
+    -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+</manifest>

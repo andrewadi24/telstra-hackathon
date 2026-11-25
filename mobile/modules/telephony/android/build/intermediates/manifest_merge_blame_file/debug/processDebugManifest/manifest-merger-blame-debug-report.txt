@@ -1,0 +1,17 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="expo.modules.telephony" >
+4
+5    <uses-sdk android:minSdkVersion="24" />
+5-->INJECTED
+5-->INJECTED
+6    <!--
+7       Needed to read ServiceState (in service / emergency only / ...). It is a
+8       runtime ("dangerous") permission: declaring it here only makes it
+9       requestable. The user still has to grant it.
+10    -->
+11    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+11-->/Users/andrew/Personal Coding/telstra-hackathon/mobile/modules/telephony/android/src/main/AndroidManifest.xml:5:3-73
+11-->/Users/andrew/Personal Coding/telstra-hackathon/mobile/modules/telephony/android/src/main/AndroidManifest.xml:5:20-70
+12
+13</manifest>

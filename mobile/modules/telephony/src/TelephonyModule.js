@@ -1,7 +1,6 @@
 import { requireNativeModule } from 'expo';
 
 /**
- * Events: onChange({ value: string })
- * Functions: hello(): string, setValueAsync(value: string): Promise<void>
+ * Functions: getSnapshot(): { serviceState, rsrp, rsrq, technology, apiLevel }
  */
 export default requireNativeModule('Telephony');
