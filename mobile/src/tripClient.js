@@ -85,7 +85,8 @@ export async function clearUserData(memberId) {
   const keys = (await AsyncStorage.getAllKeys()).filter(key =>
     key === `trip:joined-groups:${memberId}` ||
     (key.startsWith('trip:group:') && (key.includes(`:check-in:${memberId}:`) ||
-      key.endsWith(`:last-heartbeat:${memberId}`) || key.endsWith(`:heartbeat-clock:${memberId}`)))
+      key.endsWith(`:last-heartbeat:${memberId}`) || key.endsWith(`:heartbeat-clock:${memberId}`) ||
+      key.endsWith(`:started-check-in:${memberId}`)))
   );
   if (keys.length) await AsyncStorage.multiRemove(keys);
 }

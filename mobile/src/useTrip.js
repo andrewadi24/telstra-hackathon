@@ -23,6 +23,9 @@ export function useTrip(groupId, memberId) {
   const schedule = useRef(defaultClock);
   const scheduleRevision = useRef(0);
   const running = useRef(false);
+  const startKey = `trip:group:${groupId}:started-check-in:${memberId}`;
+  const startHandled = useRef(null);
+  const checkInRef = useRef(null);
 
   const syncHeartbeat = useCallback((heartbeat, started) => {
     const { anchorAt, intervalMs, graceMs, serverNow } = heartbeat;
@@ -50,6 +53,18 @@ export function useTrip(groupId, memberId) {
         if (data.heartbeat && running.current) syncHeartbeat(data.heartbeat, started);
         setGroup(data);
         setError(null);
+        // Check in once as soon as this phone sees the trip running, so nobody waits for the
+        // next slot. This covers members present at the start and anyone who joins later.
+        if (running.current && startHandled.current !== `${startKey}:${data.startedAt}`) {
+          startHandled.current = `${startKey}:${data.startedAt}`;
+          const startedAt = data.startedAt;
+          AsyncStorage.getItem(startKey).then(async raw => {
+            if (Number(raw) === startedAt) return; // Already done before an app restart.
+            await AsyncStorage.setItem(startKey, String(startedAt));
+            // The server rejects a sample from before the trip started.
+            checkInRef.current?.(undefined, Math.max(Date.now() + schedule.current.offset, startedAt));
+          }).catch(() => {});
+        }
       }
     } catch {
       if (mounted.current && revision === scheduleRevision.current) {
@@ -58,7 +73,7 @@ export function useTrip(groupId, memberId) {
     } finally {
       busy.current = false;
     }
-  }, [groupId, syncHeartbeat]);
+  }, [groupId, startKey, syncHeartbeat]);
 
   const changeInterval = useCallback(async intervalMinutes => {
     const started = Date.now();
@@ -105,6 +120,8 @@ export function useTrip(groupId, memberId) {
     }
     await refresh();
   }, [context, refresh]);
+
+  useEffect(() => { checkInRef.current = checkIn; }, [checkIn]);
 
   useEffect(() => {
     mounted.current = true;
