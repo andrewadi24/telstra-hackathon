@@ -23,9 +23,14 @@ const STATUS_DESCRIPTIONS = {
       'Last reported location is outside the expected trip area. Check in or follow up with the member.',
   },
   no_signal: {
-    title: 'No signal',
+    title: 'No Signal',
     description:
       'No cellular or mesh signal detected. Last location was recorded before connection dropped.',
+  },
+  unavailable: {
+    title: 'Signal unavailable',
+    description:
+      'This phone has not reported a usable signal reading yet, so its signal strength is not known.',
   },
   weak: {
     title: 'Weak signal',

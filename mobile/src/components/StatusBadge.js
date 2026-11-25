@@ -10,7 +10,7 @@ const BADGE_CONFIG = {
     renderIcon: (fg) => <OffRouteIcon size={13} color={fg} />,
   },
   no_signal: {
-    label: 'No signal',
+    label: 'No Signal',
     bg: colors.dangerBg,
     fg: colors.white,
     renderIcon: (fg) => <NoSignalIcon size={13} color={fg} />,
@@ -39,6 +39,15 @@ const BADGE_CONFIG = {
       <SignalBarsIcon size={13} strength={4} activeColor={fg} inactiveColor="#2F6E4E" />
     ),
   },
+};
+
+BADGE_CONFIG.unavailable = {
+  label: 'Unavailable',
+  bg: colors.fairBadgeBg,
+  fg: colors.fairText,
+  renderIcon: (fg) => (
+    <SignalBarsIcon size={13} strength={0} activeColor={fg} inactiveColor="#646C67" />
+  ),
 };
 
 export function StatusBadge({ variant = 'good', label, onPress, style }) {

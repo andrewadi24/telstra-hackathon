@@ -20,14 +20,15 @@ export function initials(name) {
   return letters.toUpperCase();
 }
 
-// "LTE, -98 dBm" or "No network service". Null when the phone sent no usable radio reading.
+// "LTE signal -98 dBm, quality -11 dB." or "No network service." Null when there is no usable reading.
 function radioText(telephony) {
   if (!telephony) return null;
   if (telephony.serviceState === 'emergency_only') return 'Emergency calls only.';
   if (telephony.serviceState === 'out_of_service') return 'No network service.';
   if (telephony.serviceState === 'power_off') return 'Radio is off.';
   if (telephony.serviceState === 'in_service' && telephony.rsrp != null) {
-    return `${telephony.technology ?? 'Mobile'} signal ${telephony.rsrp} dBm.`;
+    const quality = telephony.rsrq != null ? `, quality ${telephony.rsrq} dB` : '';
+    return `${telephony.technology ?? 'Mobile'} signal ${telephony.rsrp} dBm${quality}.`;
   }
   return null;
 }
@@ -37,7 +38,7 @@ function reasonText(member) {
   for (const issue of member.issues) {
     if (ISSUE_TEXT[issue]) parts.push(ISSUE_TEXT[issue]);
     else if (issue === 'low_battery') parts.push(`Battery is ${member.battery}%.`);
-    else if (issue === 'weak_signal') parts.push(member.signal === 'none' ? 'No signal.' : 'Weak signal.');
+    else if (issue === 'weak_signal') parts.push(member.signal === 'none' ? 'No Signal.' : 'Weak signal.');
   }
   const radio = radioText(member.telemetry?.telephony);
   if (radio) parts.push(radio);
@@ -51,12 +52,12 @@ function badgeFor(member) {
   if (member.signal === 'weak') return { badgeVariant: 'weak', summaryGroup: 'warn' };
   if (member.signal === 'fair') return { badgeVariant: 'fair', summaryGroup: 'ok' };
   if (member.signal === 'good') return { badgeVariant: 'good', summaryGroup: 'ok' };
-  // In progress but the phone has not reported a signal yet: do not claim "Good".
-  return { badgeVariant: 'fair', badgeLabel: 'Connected', summaryGroup: 'ok' };
+  // "unavailable": the phone has not reported a usable signal, so claim nothing about it.
+  return { badgeVariant: 'unavailable', summaryGroup: 'ok' };
 }
 
 export function toMember(member, { selfPhone, leaderPhone, now = Date.now() }) {
-  const { badgeVariant, badgeLabel, summaryGroup } = badgeFor(member);
+  const { badgeVariant, summaryGroup } = badgeFor(member);
   const checkedIn = member.lastCheckInAt != null;
   const lastSeenMinutes = checkedIn ? Math.max(0, Math.floor((now - member.lastCheckInAt) / MINUTE)) : undefined;
   const isSelf = member.phone === selfPhone;
@@ -69,7 +70,7 @@ export function toMember(member, { selfPhone, leaderPhone, now = Date.now() }) {
     isLeader: member.phone === leaderPhone,
     status: member.status,
     issues: member.issues,
-    badgeVariant, badgeLabel, summaryGroup,
+    badgeVariant, summaryGroup,
     avatarStatus: summaryGroup,
     lastSeenMinutes,
     subtitle: checkedIn ? '' : 'Not checked in yet',

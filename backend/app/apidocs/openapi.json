@@ -1792,14 +1792,14 @@
           },
           "signal": {
             "type": "string",
-            "nullable": true,
             "enum": [
               "good",
               "fair",
               "weak",
-              "none"
+              "none",
+              "unavailable"
             ],
-            "description": "The member's signal tier from the last check-in. `weak` and `none` raise the `weak_signal` issue."
+            "description": "The member's signal tier from the last check-in. `none` is shown as \"No Signal\". `unavailable` is the default until a usable reading is reported. `weak` and `none` raise the `weak_signal` issue."
           },
           "telemetry": {
             "type": "object",
@@ -1904,10 +1904,11 @@
               "good",
               "fair",
               "weak",
-              "none"
+              "none",
+              "unavailable"
             ],
             "example": "good",
-            "description": "What the phone worked out from its network connection. Used as the member's signal only when `telephony` gives no usable reading."
+            "description": "What the phone worked out from its network connection (`none` is shown as \"No Signal\"). Used as the member's signal only when `telephony` gives no usable reading. Leave it out when there is no reading."
           },
           "location": {
             "type": "object",
@@ -1925,7 +1926,7 @@
           "telephony": {
             "type": "object",
             "nullable": true,
-            "description": "The phone's raw radio reading (Android). When `serviceState` is `in_service` and `rsrp` is present, the member's signal tier comes from it: `good` at -90 dBm or stronger, `fair` to -105, `weak` to -120, `none` below. `out_of_service`, `power_off` and `emergency_only` are `none`. Any other state, or no `rsrp`, falls back to `signal`. A malformed object is stored as null and does not refuse the check-in. Unknown keys are dropped.",
+            "description": "The phone's raw radio reading (Android). When `serviceState` is `in_service` and `rsrp` is present, the member's signal tier is scored from it: `score = 100 * (0.75 * power + 0.25 * quality)`, where `power` runs from 0 at -130 dBm RSRP to 1 at -80 dBm and `quality` from 0 at -20 dB RSRQ to 1 at -10 dB (both clamped). A missing `rsrq` counts as -12 dB. A score of 70 or more is `good`, 55 or more `fair`, 35 or more `weak`, otherwise `none`. `out_of_service`, `power_off` and `emergency_only` are `none`. Any other state, or no `rsrp`, falls back to `signal`, and then to `unavailable`. A malformed object is stored as null and does not refuse the check-in. Unknown keys are dropped. Older builds may send `unknown` as the state, which is stored as `unavailable`.",
             "properties": {
               "serviceState": {
                 "type": "string",
@@ -1934,7 +1935,6 @@
                   "out_of_service",
                   "emergency_only",
                   "power_off",
-                  "unknown",
                   "unavailable",
                   "permission_denied"
                 ]
@@ -1951,7 +1951,7 @@
                 "nullable": true,
                 "minimum": -50,
                 "maximum": 30,
-                "description": "dB. Stored, not used for the tier."
+                "description": "dB. Used with `rsrp` for the tier."
               },
               "technology": {
                 "type": "string",
@@ -1989,12 +1989,12 @@
           "charging": {
             "type": "boolean",
             "nullable": true,
-            "description": "Plugged in. Anything but a boolean is stored as unknown."
+            "description": "Plugged in. Anything but a boolean is stored as null (not reported)."
           },
           "lowPowerMode": {
             "type": "boolean",
             "nullable": true,
-            "description": "Battery saver on. Anything but a boolean is stored as unknown."
+            "description": "Battery saver on. Anything but a boolean is stored as null (not reported)."
           }
         }
       }

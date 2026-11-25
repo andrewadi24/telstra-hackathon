@@ -42,18 +42,27 @@ Each member is `ok` or has a `warning` with a list of issues:
 | `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
 
 Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
-and `lowPowerMode`. The signal tier comes from the radio when it gives a usable answer:
+and `lowPowerMode`. A member's signal is `good`, `fair`, `weak`, `none` (shown as "No Signal") or
+`unavailable` (the default when nothing usable has been reported). When the radio is in service,
+the tier is a score from RSRP (how strong the tower is, 75%) and RSRQ (how clean it is, 25%):
 
-| Telephony reading | Tier |
-|---|---|
-| `power_off`, `out_of_service` or `emergency_only` | `none` |
-| `in_service`, RSRP -90 dBm or stronger | `good` |
-| `in_service`, RSRP -91 to -105 | `fair` |
-| `in_service`, RSRP -106 to -120 | `weak` |
-| `in_service`, RSRP below -120 | `none` |
-| No reading, an unknown state or no RSRP | the `signal` the phone worked out from its network connection |
+```
+score = 100 * (0.75 * power + 0.25 * quality)
+power   = RSRP from 0 at -130 dBm to 1 at -80 dBm
+quality = RSRQ from 0 at -20 dB  to 1 at -10 dB     (-12 dB if the phone gives none)
+```
 
-The rules and cut-offs are in `status.py` (`signal_tier`).
+| Score | Tier | With a typical RSRQ, about |
+|---|---|---|
+| 70 or more | `good` | -97 dBm or stronger |
+| 55 to 70 | `fair` | -107 to -97 dBm |
+| 35 to 55 | `weak` | -120 to -107 dBm |
+| below 35 | `none` | weaker than -120 dBm |
+
+`power_off`, `out_of_service` and `emergency_only` are `none`. With no usable radio reading (no
+reading, `unavailable`, `permission_denied` or no RSRP) the `signal` the phone worked out from its
+network connection is used, and if there is none the tier is `unavailable`. The rules and
+cut-offs are in `status.py` (`signal_tier`, `radio_score`).
 
 Where things are in `backend/app/`:
 

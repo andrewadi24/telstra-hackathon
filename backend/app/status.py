@@ -10,11 +10,23 @@ MINUTE = 60_000
 GRACE = 30_000        # A check-in may be this late before it counts as missed.
 LOW_BATTERY = 15      # Percent.
 
-# Signal tiers from the phone's LTE or 5G reading. RSRP is in dBm and closer to 0 is stronger.
-# A reading at or above the first limit is "good", then "fair", then "weak". Below the last is "none".
-RSRP_GOOD = -90
-RSRP_FAIR = -105
-RSRP_WEAK = -120
+# Signal tier from the phone's LTE or 5G radio reading, as a score from 0 to 100.
+#
+#   power   = how far RSRP (dBm) sits between RSRP_FLOOR (0) and RSRP_CEILING (1)
+#   quality = how far RSRQ (dB) sits between RSRQ_FLOOR (0) and RSRQ_CEILING (1)
+#   score   = 100 * (RSRP_WEIGHT * power + (1 - RSRP_WEIGHT) * quality)
+#
+# RSRP is how strong the tower is, so it carries most of the weight. RSRQ is how clean it is
+# (interference and load), so a strong but crowded signal drops a tier. With a typical RSRQ
+# (TYPICAL_RSRQ) the tiers start near -97, -107 and -120 dBm: close to where Android's own signal
+# bars change, and inside the usual vendor bands. A phone that gives no RSRQ is scored as typical.
+RSRP_FLOOR, RSRP_CEILING = -130, -80    # dBm
+RSRQ_FLOOR, RSRQ_CEILING = -20, -10     # dB
+RSRP_WEIGHT = 0.75
+TYPICAL_RSRQ = -12
+# Lowest score for each tier, best first. Below the last it is "none" (shown as "No Signal").
+TIER_MINIMUMS = (("good", 70), ("fair", 55), ("weak", 35))
+UNAVAILABLE = "unavailable"   # No tier could be worked out.
 # Service states in which the phone has no normal service, whatever the last RSRP was.
 NO_SERVICE_STATES = ("out_of_service", "power_off", "emergency_only")
 
@@ -32,24 +44,34 @@ def trip_state(group):
     return "in_progress"
 
 
+def radio_score(rsrp, rsrq=None):
+    """0 to 100 from the radio's RSRP (dBm) and, when the phone gives it, RSRQ (dB)."""
+    def position(value, floor, ceiling):
+        return min(1, max(0, (value - floor) / (ceiling - floor)))
+    power = position(rsrp, RSRP_FLOOR, RSRP_CEILING)
+    quality = position(TYPICAL_RSRQ if rsrq is None else rsrq, RSRQ_FLOOR, RSRQ_CEILING)
+    return 100 * (RSRP_WEIGHT * power + (1 - RSRP_WEIGHT) * quality)
+
+
 def signal_tier(telephony, reported):
-    """The member's signal as (tier, source): good, fair, weak or none, and where it came from.
+    """The member's signal as (tier, source). Tier is good, fair, weak, none or unavailable.
 
     `telephony` is the phone's own radio reading (or None). It decides when it gives a usable
-    answer: no normal service is "none", and an in-service reading is placed by its RSRP.
-    Otherwise (no reading, a permission problem, an unknown state, no RSRP) the tier the phone
-    worked out from its network connection, `reported`, is used. (None, None) means nothing is known.
+    answer: no normal service is "none", and an in-service reading is scored from RSRP and RSRQ.
+    Otherwise (no reading, a permission problem, no RSRP) the tier the phone worked out from its
+    network connection, `reported`, is used. With nothing usable the tier is "unavailable".
+    The source is "telephony" or "phone", and None when the tier is "unavailable".
     """
     state = (telephony or {}).get("serviceState")
     rsrp = (telephony or {}).get("rsrp")
     if state in NO_SERVICE_STATES:
         return "none", "telephony"
     if state == "in_service" and rsrp is not None:
-        for tier, limit in (("good", RSRP_GOOD), ("fair", RSRP_FAIR), ("weak", RSRP_WEAK)):
-            if rsrp >= limit:
-                return tier, "telephony"
-        return "none", "telephony"
-    return (reported, "phone") if reported else (None, None)
+        score = radio_score(rsrp, telephony.get("rsrq"))
+        return next((tier for tier, minimum in TIER_MINIMUMS if score >= minimum), "none"), "telephony"
+    if reported and reported != UNAVAILABLE:
+        return reported, "phone"
+    return UNAVAILABLE, None
 
 
 def check_in_deadline(group, member):

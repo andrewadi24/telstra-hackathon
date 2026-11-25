@@ -29,7 +29,7 @@ class TelephonyModule : Module() {
   // (service state OR signal), but each event we send to JS carries both, so we remember the other.
   // The two arrive on their own schedules, so each keeps its own "when did the OS last tell us"
   // time (epoch milliseconds). JS and the backend can compare them to judge how fresh each value is.
-  private var lastServiceState: String = "unknown"
+  private var lastServiceState: String = "unavailable"
   private var lastSignal = Signal(null, null, null)
   private var serviceStateAt: Long = 0
   private var signalAt: Long = 0
@@ -244,6 +244,6 @@ class TelephonyModule : Module() {
     ServiceState.STATE_OUT_OF_SERVICE -> "out_of_service"
     ServiceState.STATE_EMERGENCY_ONLY -> "emergency_only"
     ServiceState.STATE_POWER_OFF -> "power_off"
-    else -> "unknown"
+    else -> "unavailable"
   }
 }

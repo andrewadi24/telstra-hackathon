@@ -43,11 +43,11 @@ CREATE TABLE IF NOT EXISTS trip_members (         -- one row per person per trip
     phone              TEXT NOT NULL,
     last_check_in_at   INTEGER,
     battery            INTEGER,                   -- 0-100, from the last check-in
-    signal             TEXT,                      -- good, fair, weak or none (see status.signal_tier)
+    signal             TEXT NOT NULL DEFAULT 'unavailable', -- good, fair, weak, none or unavailable (status.signal_tier)
     signal_source      TEXT,                      -- telephony (the radio reading) or phone (its network state)
     telephony          TEXT,                      -- the phone's radio reading as JSON, or NULL
-    charging           INTEGER,                   -- 1 plugged in, 0 on battery, NULL unknown
-    low_power_mode     INTEGER,                   -- 1 battery saver on, 0 off, NULL unknown
+    charging           INTEGER,                   -- 1 plugged in, 0 on battery, NULL not reported
+    low_power_mode     INTEGER,                   -- 1 battery saver on, 0 off, NULL not reported
     latitude           REAL,                      -- last known position
     longitude          REAL,
     location_at        INTEGER,                   -- when that position was recorded

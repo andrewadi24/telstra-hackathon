@@ -56,8 +56,8 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
     Battery.isLowPowerModeEnabledAsync().catch(() => null),
   ]);
   const strength = network?.details?.strength;
-  // The server accepts good, fair, weak or none. With no strength reading the field is left out and
-  // the radio reading (telephony) decides. An unknown value must never be sent: the server refuses it.
+  // The server accepts good, fair, weak, none or unavailable. With no strength reading the field is left
+  // out and the radio reading (telephony) decides, else the server stores "unavailable".
   let signal;
   if (network?.isConnected === false) signal = 'none';
   else if (Number.isFinite(strength) && strength >= 0) {
@@ -70,7 +70,7 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
   const sample = {
     id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
-    // Plugged in (charging or full) is true, on battery is false, anything else is unknown.
+    // Plugged in (charging or full) is true, on battery is false, anything else is null (not known).
     charging: batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL ? true
       : batteryState === Battery.BatteryState.UNPLUGGED ? false : null,
     lowPowerMode: typeof lowPower === 'boolean' ? lowPower : null,
@@ -102,7 +102,7 @@ export async function clearUserData(memberId) {
 // Samples queued by older builds may carry signals the server no longer accepts.
 function serverSignal(signal) {
   if (signal === 'no_signal') return 'none';
-  return ['good', 'fair', 'weak', 'none'].includes(signal) ? signal : undefined;
+  return ['good', 'fair', 'weak', 'none', 'unavailable'].includes(signal) ? signal : undefined;
 }
 
 const flushing = new Map();

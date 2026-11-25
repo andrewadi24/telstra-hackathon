@@ -96,7 +96,7 @@ def test_trip_screen_shape(trip, clock):
                 "issues": [],
                 "lastCheckInAt": clock.now - MINUTE,
                 "battery": None,
-                "signal": None,
+                "signal": "unavailable",
                 "location": None,
                 "telemetry": NO_TELEMETRY,
             },
@@ -299,11 +299,11 @@ RADIO = {"serviceState": "in_service", "rsrp": -98, "rsrq": -11, "technology": "
 
 
 def test_check_in_stores_the_telemetry_and_derives_the_signal_from_it(trip):
-    # The phone's network state says "good", but the radio says -98 dBm, which is "fair".
-    trip.check_in(trip.sam_auth, signal="good", charging=False, lowPowerMode=True,
+    # The phone's network state says "weak", but the radio (-98 dBm, -11 dB) says "good".
+    trip.check_in(trip.sam_auth, signal="weak", charging=False, lowPowerMode=True,
                   telephony={**RADIO, "extra": "dropped"})
     sam = trip.member(trip.sam)
-    assert sam["signal"] == "fair"
+    assert sam["signal"] == "good"
     assert sam["telemetry"] == {"telephony": RADIO, "charging": False, "lowPowerMode": True,
                                 "signalSource": "telephony"}
     assert sam["issues"] == []
@@ -327,6 +327,28 @@ def test_each_check_in_replaces_the_previous_telemetry(trip):
     sam = trip.member(trip.sam)
     assert sam["telemetry"] == {"telephony": None, "charging": None, "lowPowerMode": None,
                                 "signalSource": "phone"}
+
+
+def test_the_signal_is_unavailable_until_something_usable_is_reported(trip):
+    assert trip.member(trip.sam)["signal"] == "unavailable"
+    trip.check_in(trip.sam_auth, battery=50)
+    sam = trip.member(trip.sam)
+    assert (sam["signal"], sam["telemetry"]["signalSource"], sam["issues"]) == ("unavailable", None, [])
+    assert trip.check_in(trip.sam_auth, signal="unavailable").status_code == 200
+    assert trip.member(trip.sam)["signal"] == "unavailable"
+
+
+def test_a_radio_with_no_service_is_none(trip):
+    trip.check_in(trip.sam_auth, signal="good", telephony={**RADIO, "serviceState": "out_of_service", "rsrp": None})
+    sam = trip.member(trip.sam)
+    assert (sam["signal"], sam["issues"]) == ("none", ["weak_signal"])
+
+
+def test_the_old_unknown_service_state_is_stored_as_unavailable(trip):
+    trip.check_in(trip.sam_auth, signal="fair", telephony={**RADIO, "serviceState": "unknown"})
+    sam = trip.member(trip.sam)
+    assert sam["telemetry"]["telephony"]["serviceState"] == "unavailable"
+    assert (sam["signal"], sam["telemetry"]["signalSource"]) == ("fair", "phone")
 
 
 def test_malformed_telemetry_is_dropped_and_never_refuses_the_check_in(trip):

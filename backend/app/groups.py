@@ -12,13 +12,13 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
-from .status import MINUTE, signal_tier, status_and_issues, trip_state
+from .status import MINUTE, UNAVAILABLE, signal_tier, status_and_issues, trip_state
 
 groups = Blueprint("groups", __name__)
 
-SIGNALS = ("good", "fair", "weak", "none")
+SIGNALS = ("good", "fair", "weak", "none", UNAVAILABLE)
 SERVICE_STATES = ("in_service", "out_of_service", "emergency_only", "power_off",
-                  "unknown", "unavailable", "permission_denied")
+                  "unavailable", "permission_denied")
 TELEPHONY_FIELDS = ("serviceState", "rsrp", "rsrq", "technology", "apiLevel", "serviceStateAt", "signalAt")
 
 
@@ -64,7 +64,11 @@ def clean_telephony(value):
     stops at the first refusal, so one odd value must never hold back a hiker's check-ins.
     Unknown keys are dropped and missing ones become None.
     """
-    if not isinstance(value, dict) or value.get("serviceState") not in SERVICE_STATES:
+    if not isinstance(value, dict):
+        return None
+    if value.get("serviceState") == "unknown":  # Sent by older builds. "unavailable" is the one name now.
+        value = {**value, "serviceState": "unavailable"}
+    if value.get("serviceState") not in SERVICE_STATES:
         return None
     rsrp, rsrq = value.get("rsrp"), value.get("rsrq")
     if (rsrp is not None and not in_range(rsrp, -200, 0)) or (rsrq is not None and not in_range(rsrq, -50, 30)):
@@ -79,7 +83,7 @@ def clean_telephony(value):
 
 
 def clean_flag(value):
-    """True or False as sent, stored as 1 or 0. Anything else is unknown (None)."""
+    """True or False as sent, stored as 1 or 0. Anything else is None (not reported)."""
     return int(value) if type(value) is bool else None
 
 
@@ -99,7 +103,7 @@ def member_json(group, member, now):
                  "signalSource": member["signal_source"]}
     return {"phone": member["phone"], "name": member["name"], "status": status, "issues": issues,
             "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"],
-            "signal": member["signal"], "location": location, "telemetry": telemetry}
+            "signal": member["signal"] or UNAVAILABLE, "location": location, "telemetry": telemetry}
 
 
 def new_join_code(q):
@@ -228,7 +232,7 @@ def check_in(group_id):
     Also sent with every check-in (and so with every heartbeat): `telephony`, the phone's raw
     radio reading, and the flags `charging` and `lowPowerMode`. The stored signal tier comes from
     the telephony reading when it is usable, and from the `signal` the phone sent otherwise
-    (rules in status.signal_tier). A bad telephony or flag value is stored as unknown, not refused.
+    (rules in status.signal_tier). A bad telephony or flag value is stored as null, not refused.
 
     Battery, signal and telemetry are replaced by what is sent. A check-in without a
     location keeps the last known one.
@@ -238,7 +242,7 @@ def check_in(group_id):
     if battery is not None and (type(battery) not in (int, float) or not 0 <= battery <= 100):
         raise BadRequest("battery must be a number from 0 to 100.")
     if signal is not None and signal not in SIGNALS:
-        raise BadRequest("signal must be good, fair, weak or none.")
+        raise BadRequest("signal must be good, fair, weak, none or unavailable.")
     if location is not None:
         valid = (isinstance(location, dict)
                  and type(location.get("latitude")) in (int, float) and -90 <= location["latitude"] <= 90

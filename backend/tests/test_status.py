@@ -69,28 +69,77 @@ def test_unreachable_since():
 
 # Signal tiers
 
-def reading(state="in_service", rsrp=None, **more):
-    return {"serviceState": state, "rsrp": rsrp, **more}
+from app.status import radio_score, signal_tier  # noqa: E402
+
+RANK = {"none": 0, "weak": 1, "fair": 2, "good": 3}
 
 
-def test_in_service_rsrp_is_placed_in_a_tier():
-    from app.status import signal_tier
-    for rsrp, tier in [(-60, "good"), (-90, "good"), (-91, "fair"), (-105, "fair"), (-106, "weak"),
-                       (-120, "weak"), (-121, "none"), (-140, "none")]:
-        assert signal_tier(reading(rsrp=rsrp), "good") == (tier, "telephony"), rsrp
+def reading(state="in_service", rsrp=None, rsrq=None, **more):
+    return {"serviceState": state, "rsrp": rsrp, "rsrq": rsrq, **more}
+
+
+def tier(rsrp, rsrq):
+    return signal_tier(reading(rsrp=rsrp, rsrq=rsrq), "good")[0]
+
+
+def test_realistic_readings_land_in_the_expected_tier():
+    for rsrp, rsrq, expected in [
+        (-70, -8, "good"),      # next to the tower
+        (-85, -9, "good"),
+        (-90, -10, "good"),
+        (-100, -12, "fair"),    # typical suburban indoors
+        (-105, -12, "fair"),
+        (-110, -12, "weak"),    # cell edge
+        (-118, -12, "weak"),
+        (-125, -12, "none"),    # about to drop
+        (-140, -20, "none"),
+        (-90, -19, "fair"),     # strong tower, but crowded: loses a tier
+        (-115, -8, "weak"),     # weak tower, but clean
+        (-115, -19, "none"),    # weak tower and crowded
+    ]:
+        assert tier(rsrp, rsrq) == expected, (rsrp, rsrq)
+
+
+def test_tiers_with_a_typical_rsrq_start_near_the_phones_own_signal_bars():
+    # Typical RSRQ is -12 dB. The tiers then begin at about -97, -107 and -120 dBm.
+    assert tier(-96, -12) == "good" and tier(-98, -12) == "fair"
+    assert tier(-106, -12) == "fair" and tier(-108, -12) == "weak"
+    assert tier(-119, -12) == "weak" and tier(-121, -12) == "none"
+
+
+def test_a_phone_that_gives_no_rsrq_is_scored_as_typical():
+    for rsrp in range(-140, -60):
+        assert signal_tier(reading(rsrp=rsrp), None)[0] == tier(rsrp, -12), rsrp
+    assert radio_score(-100) == radio_score(-100, -12)
+
+
+def test_a_better_reading_is_never_a_worse_tier():
+    for rsrq in (-20, -17, -14, -12, -10, -6):
+        ranks = [RANK[tier(rsrp, rsrq)] for rsrp in range(-140, -60)]
+        assert ranks == sorted(ranks), rsrq
+    for rsrp in (-130, -115, -105, -95, -85):
+        ranks = [RANK[tier(rsrp, rsrq / 2)] for rsrq in range(-40, -6)]
+        assert ranks == sorted(ranks), rsrp
+
+
+def test_the_score_stays_between_0_and_100_whatever_the_phone_reports():
+    assert radio_score(-200, -50) == 0
+    assert radio_score(0, 30) == 100
 
 
 def test_no_normal_service_is_none_whatever_the_last_rsrp_was():
-    from app.status import signal_tier
     for state in ("out_of_service", "power_off", "emergency_only"):
-        assert signal_tier(reading(state, rsrp=-70), "good") == ("none", "telephony")
+        assert signal_tier(reading(state, rsrp=-70, rsrq=-8), "good") == ("none", "telephony")
 
 
 def test_an_unusable_reading_falls_back_to_the_phones_own_signal():
-    from app.status import signal_tier
     assert signal_tier(None, "fair") == ("fair", "phone")
     assert signal_tier(reading(rsrp=None), "weak") == ("weak", "phone")        # in service, no RSRP
-    for state in ("unknown", "unavailable", "permission_denied"):
+    for state in ("unavailable", "permission_denied"):
         assert signal_tier(reading(state, rsrp=-70), "good") == ("good", "phone")
-    assert signal_tier(None, None) == (None, None)
-    assert signal_tier(reading("unavailable"), None) == (None, None)
+
+
+def test_with_nothing_usable_the_tier_is_unavailable():
+    assert signal_tier(None, None) == ("unavailable", None)
+    assert signal_tier(reading("unavailable"), None) == ("unavailable", None)
+    assert signal_tier(reading(rsrp=None), "unavailable") == ("unavailable", None)
