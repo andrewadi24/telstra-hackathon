@@ -283,6 +283,32 @@ def in_range(value, low, high):
     return type(value) in (int, float) and low <= value <= high and math.isfinite(value)
 
 
+SERVICE_STATES = ("in_service", "out_of_service", "emergency_only", "power_off",
+                  "unknown", "unavailable", "permission_denied")
+
+
+def clean_telephony(value):
+    """The phone's raw radio reading, or None if it is missing or malformed.
+
+    A bad reading is dropped instead of rejected: the mobile queue sends check-ins in order and
+    stops at the first refusal, so one odd value must never hold back a hiker's check-ins.
+    Unknown keys are dropped and missing ones become None.
+    """
+    if not isinstance(value, dict) or value.get("serviceState") not in SERVICE_STATES:
+        return None
+    rsrp, rsrq = value.get("rsrp"), value.get("rsrq")
+    if (rsrp is not None and not in_range(rsrp, -200, 0)) or (rsrq is not None and not in_range(rsrq, -50, 30)):
+        return None
+    if value.get("technology") not in (None, "LTE", "NR"):
+        return None
+    for field in ("apiLevel", "serviceStateAt", "signalAt"):
+        entry = value.get(field)
+        if entry is not None and (type(entry) is not int or entry < 0):
+            return None
+    return {field: value.get(field) for field in (
+        "serviceState", "rsrp", "rsrq", "technology", "apiLevel", "serviceStateAt", "signalAt")}
+
+
 def check_sample(data, now):
     key = data.get("id")
     if not isinstance(key, str) or not 1 <= len(key) <= 100:
@@ -359,6 +385,9 @@ def check_in():
         raise BadRequest("This check-in is from before the trip started.")
     sample = {field: data.get(field) for field in (
         "signal", "battery", "location", "transport", "strengthPercent", "observedAt")}
+    sample["telephony"] = clean_telephony(data.get("telephony"))
+    for flag in ("charging", "lowPowerMode"):  # Battery context: a dying phone is not a lost signal.
+        sample[flag] = data[flag] if type(data.get(flag)) is bool else None
     sample["source"] = "phone"
     if "heartbeatAt" in data:
         slot = timestamp(data["heartbeatAt"], now)

@@ -1564,6 +1564,74 @@
           "heartbeatAt": {
             "type": "integer",
             "description": "The scheduled slot this check-in answers."
+          },
+          "charging": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "True while plugged in (charging or full), false on battery, null if unknown. Ignored if not a boolean."
+          },
+          "lowPowerMode": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "True if the phone's battery saver is on. Ignored if not a boolean."
+          },
+          "telephony": {
+            "type": "object",
+            "nullable": true,
+            "description": "Raw radio reading from the phone (Android only), stored and returned as telemetry.telephony. Unknown keys are dropped. A malformed reading is stored as null and does not fail the check-in.",
+            "required": [
+              "serviceState"
+            ],
+            "properties": {
+              "serviceState": {
+                "type": "string",
+                "enum": [
+                  "in_service",
+                  "out_of_service",
+                  "emergency_only",
+                  "power_off",
+                  "unknown",
+                  "unavailable",
+                  "permission_denied"
+                ]
+              },
+              "rsrp": {
+                "type": "number",
+                "minimum": -200,
+                "maximum": 0,
+                "nullable": true,
+                "description": "dBm. Null when the radio is off or out of service."
+              },
+              "rsrq": {
+                "type": "number",
+                "minimum": -50,
+                "maximum": 30,
+                "nullable": true
+              },
+              "technology": {
+                "type": "string",
+                "enum": [
+                  "LTE",
+                  "NR"
+                ],
+                "nullable": true
+              },
+              "apiLevel": {
+                "type": "integer",
+                "nullable": true,
+                "description": "Android API level of the phone."
+              },
+              "serviceStateAt": {
+                "type": "integer",
+                "nullable": true,
+                "description": "Unix milliseconds when the OS last reported the service state."
+              },
+              "signalAt": {
+                "type": "integer",
+                "nullable": true,
+                "description": "Unix milliseconds when the OS last reported the signal strength."
+              }
+            }
           }
         }
       },

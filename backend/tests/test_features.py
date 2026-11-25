@@ -139,6 +139,33 @@ def test_check_in_keeps_last_location_and_rejects_pre_trip_times(setup):
     assert early.status_code == 400 and "before the trip started" in early.json["error"]
 
 
+def test_check_in_stores_telephony_and_battery_context(setup):
+    _, client, now = setup
+    group_id, (_, andrew_auth), (sam, sam_auth) = started_trip(client)
+    url = f"/api/groups/{group_id}/check-in"
+    now[0] += MINUTE
+    reading = {"serviceState": "in_service", "rsrp": -95, "rsrq": -10, "technology": "LTE",
+               "apiLevel": 34, "serviceStateAt": now[0], "signalAt": now[0], "extra": "dropped"}
+    ok = client.post(url, headers=sam_auth, json={
+        "id": "t1", "observedAt": now[0], "signal": "good", "battery": 7,
+        "charging": False, "lowPowerMode": True, "telephony": reading})
+    assert ok.status_code == 200
+    seen = members(client, group_id, andrew_auth)[sam]["telemetry"]
+    assert seen["telephony"] == {k: v for k, v in reading.items() if k != "extra"}
+    assert (seen["battery"], seen["charging"], seen["lowPowerMode"]) == (7, False, True)
+
+    # Older apps omit the new fields, and a bad reading is dropped without failing the check-in.
+    for index, bad in enumerate((None, "x", {"serviceState": "bogus"}, {"serviceState": "in_service", "rsrp": 5},
+                                 {"serviceState": "in_service", "technology": "3G"})):
+        now[0] += MINUTE
+        body = {"id": f"b{index}", "observedAt": now[0], "signal": "weak", "charging": "yes"}
+        if bad is not None:
+            body["telephony"] = bad
+        assert client.post(url, headers=sam_auth, json=body).status_code == 200
+        seen = members(client, group_id, andrew_auth)[sam]["telemetry"]
+        assert seen["telephony"] is None and seen["charging"] is None and seen["lowPowerMode"] is None
+
+
 def test_errors_are_always_json(setup):
     _, client, _ = setup
     missing = client.get("/api/nope")
