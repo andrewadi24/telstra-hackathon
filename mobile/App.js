@@ -9,6 +9,8 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { clearSession, loadSession, subscribeSession } from './src/session';
+import { ensureLocationPermission } from './src/locationPermission';
+import { ensureTelephonyPermission } from './src/telephony';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
 import { api, clearUserData, discardGroupData } from './src/tripClient';
@@ -109,8 +111,16 @@ function MainApp({ profile }) {
     setShowMembers(true);
   }, []);
 
+  // Android shows one permission dialog at a time, so ask in turn. Neither can fail the join or create.
+  // This runs before the trip screen opens, so its location watcher finds the permission already granted.
+  async function askTripPermissions() {
+    await ensureLocationPermission();
+    await ensureTelephonyPermission();
+  }
+
   async function createGroup(groupName, requestId) {
     const group = await api('/groups', { groupName, requestId });
+    await askTripPermissions();
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);
@@ -118,6 +128,7 @@ function MainApp({ profile }) {
 
   async function joinGroup(joinCode) {
     const group = await api('/groups/join', { joinCode });
+    await askTripPermissions();
     groupsRevision.current += 1;
     setGroups(previous => [...previous.filter(item => item.id !== group.id), group]);
     openGroup(group.id);

@@ -1,6 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
+import { ensureLocationPermission, hasLocationPermission } from '../locationPermission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -45,6 +46,7 @@ export function MapsScreen() {
   const [userLocation, setUserLocation] = useState(null);
   const [userSignal, setUserSignal] = useState(null);
   const [locationDenied, setLocationDenied] = useState(false);
+  const [locationGranted, setLocationGranted] = useState(false);
 
   const [startPoint, setStartPoint] = useState(null);
   const [destinationPoint, setDestinationPoint] = useState(null);
@@ -74,18 +76,22 @@ export function MapsScreen() {
     setCameraRequest({ id: cameraCounter.current, ...cam });
   }, []);
 
+  // Opening the screen never asks. It only notices a permission that is already granted.
   useEffect(() => {
+    let active = true;
+    hasLocationPermission().then((granted) => {
+      if (active && granted) setLocationGranted(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!locationGranted) return undefined;
     let active = true;
     let watcher;
 
     async function initLocation() {
       try {
-        const { granted } = await Location.requestForegroundPermissionsAsync();
-        if (!active) return;
-        if (!granted) {
-          setLocationDenied(true);
-          return;
-        }
         setLocationDenied(false);
 
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
@@ -148,6 +154,15 @@ export function MapsScreen() {
     }
 
     initLocation();
+
+    return () => {
+      active = false;
+      watcher?.remove();
+    };
+  }, [locationGranted]);
+
+  useEffect(() => {
+    let active = true;
     NetInfo.fetch()
       .then((net) => {
         if (active) setUserSignal(signalFromNetInfo(net));
@@ -156,10 +171,8 @@ export function MapsScreen() {
     const unsubscribeNet = NetInfo.addEventListener((net) => {
       if (active) setUserSignal(signalFromNetInfo(net));
     });
-
     return () => {
       active = false;
-      watcher?.remove();
       unsubscribeNet();
     };
   }, []);
@@ -293,14 +306,30 @@ export function MapsScreen() {
     Keyboard.dismiss();
   }
 
-  function handleUseCurrentLocation(field) {
-    if (!userLocation) {
+  // Asks for location if it is not allowed yet. A yes also starts the tracking effect above.
+  async function requestLocation() {
+    const granted = await ensureLocationPermission();
+    setLocationGranted(granted);
+    setLocationDenied(!granted);
+    return granted;
+  }
+
+  async function handleUseCurrentLocation(field) {
+    let here = userLocation;
+    if (!here) {
+      if (!locationGranted && !(await requestLocation())) return;
+      const pos =
+        (await Location.getLastKnownPositionAsync().catch(() => null)) ||
+        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null));
+      here = pos?.coords;
+    }
+    if (!here) {
       setStatusNotice('GPS is not ready yet. Use "Pick on map" or search.');
       return;
     }
     applyPoint(field, {
-      latitude: userLocation.latitude,
-      longitude: userLocation.longitude,
+      latitude: here.latitude,
+      longitude: here.longitude,
       label: 'My location',
       isCurrentLocation: true,
     });
@@ -335,9 +364,7 @@ export function MapsScreen() {
   async function handleCenterOnMe() {
     setStatusNotice(userLocation ? null : 'Checking GPS...');
     try {
-      const { granted } = await Location.requestForegroundPermissionsAsync();
-      if (!granted) {
-        setLocationDenied(true);
+      if (!(await requestLocation())) {
         setStatusNotice(null);
         return;
       }

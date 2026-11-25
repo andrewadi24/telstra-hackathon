@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
+import { hasLocationPermission } from './locationPermission';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { defaultClock, startHeartbeatClock } from './heartbeatClock';
 import { api, flushCheckIns, oldestQueuedAt, queueCheckIn } from './tripClient';
@@ -14,6 +15,7 @@ export function useTrip(groupId, memberId) {
   const [group, setGroup] = useState(null);
   const [error, setError] = useState(null);
   const location = useRef(null);
+  const startWatching = useRef(null);
   const busy = useRef(false);
   const mounted = useRef(false);
   const showing = useRef(false);
@@ -97,6 +99,7 @@ export function useTrip(groupId, memberId) {
 
   const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
     if (!mounted.current) return;
+    startWatching.current?.();
     try {
       const fix = location.current;
       const fresh = fix && Date.now() - fix.observedAt < 2 * MINUTE;
@@ -127,18 +130,28 @@ export function useTrip(groupId, memberId) {
     mounted.current = true;
     let stopped = false;
     let watcher;
+    // Never asks for permission. Joining or creating a group and the Maps screen do that. If it is
+    // granted later, the next check-in or return to the foreground starts the watcher.
+    let starting = false;
     async function watchLocation() {
-      const { granted } = await Location.requestForegroundPermissionsAsync();
-      if (!granted || stopped) return;
-      watcher = await Location.watchPositionAsync({
-        accuracy: Location.Accuracy.Balanced, timeInterval: MINUTE, distanceInterval: 0,
-      }, ({ coords, timestamp }) => {
-        location.current = { latitude: coords.latitude, longitude: coords.longitude,
-          accuracy: coords.accuracy, observedAt: timestamp };
-      });
-      if (stopped) watcher.remove();
+      if (watcher || starting || stopped) return;
+      starting = true;
+      try {
+        if (!await hasLocationPermission() || stopped) return;
+        const started = await Location.watchPositionAsync({
+          accuracy: Location.Accuracy.Balanced, timeInterval: MINUTE, distanceInterval: 0,
+        }, ({ coords, timestamp }) => {
+          location.current = { latitude: coords.latitude, longitude: coords.longitude,
+            accuracy: coords.accuracy, observedAt: timestamp };
+        });
+        if (stopped) started.remove();
+        else watcher = started;
+      } finally {
+        starting = false;
+      }
     }
-    watchLocation().catch(() => {}); // Check-ins also work without a location fix.
+    startWatching.current = () => watchLocation().catch(() => {}); // Check-ins also work without a fix.
+    startWatching.current();
     const foreground = () => AppState.currentState === 'active';
     timer.current = startHeartbeatClock((slot, now) => {
       refresh();
@@ -162,6 +175,7 @@ export function useTrip(groupId, memberId) {
     });
     const state = AppState.addEventListener('change', next => {
       if (next === 'active') {
+        startWatching.current?.();
         timer.current.resume();
         flushCheckIns(context).catch(() => {});
         refresh();

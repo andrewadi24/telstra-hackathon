@@ -3,6 +3,7 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Battery from 'expo-battery';
 import { API_URL } from './config';
 import { clearSession, getToken, loadSession } from './session';
+import { readTelephony } from './telephony';
 
 // Everything saved on the phone for a trip is keyed by group and member (the logged-in phone number).
 function queuePrefix({ groupId, memberId }) {
@@ -48,9 +49,11 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
   // A restart or a clock correction can revisit a boundary. Keep the original sample.
   const marker = `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
   if (heartbeatAt != null && Number(await AsyncStorage.getItem(marker)) >= heartbeatAt) return;
-  const [network, battery] = await Promise.all([
+  const [network, battery, batteryState, lowPower] = await Promise.all([
     NetInfo.fetch().catch(() => null),
     Battery.getBatteryLevelAsync().catch(() => -1),
+    Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN),
+    Battery.isLowPowerModeEnabledAsync().catch(() => null),
   ]);
   const strength = network?.details?.strength;
   let signal = 'unknown';
@@ -67,6 +70,11 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
     transport: network?.type ?? null,
     strengthPercent: Number.isFinite(strength) && strength >= 0 ? strength : null,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
+    // Plugged in (charging or full) is true, on battery is false, anything else is unknown.
+    charging: batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL ? true
+      : batteryState === Battery.BatteryState.UNPLUGGED ? false : null,
+    lowPowerMode: typeof lowPower === 'boolean' ? lowPower : null,
+    telephony: readTelephony(), // Raw radio values from the native module, null off Android.
   };
   if (canSave && !canSave()) return;
   const record = [queuePrefix(context) + id, JSON.stringify(sample)];
@@ -115,6 +123,8 @@ async function sendPending(context) {
     const { heartbeatAt, ...rest } = JSON.parse(value);
     // Samples queued by an older build may carry heartbeatAt: null, which the server refuses.
     const sample = heartbeatAt == null ? rest : { ...rest, heartbeatAt };
+    // TEMP-CHECKIN-LOG: remove once the check-in body has been verified on a phone.
+    if (__DEV__) console.log('CHECKIN', JSON.stringify(sample));
     const receipt = await api(`/groups/${context.groupId}/check-in`, sample, 'POST');
     if (!receipt.accepted || receipt.id !== sample.id) throw new Error('Missing check-in receipt');
     await AsyncStorage.removeItem(key);

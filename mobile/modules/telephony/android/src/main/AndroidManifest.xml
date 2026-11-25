@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Needed to read ServiceState (in service / emergency only / ...). It is a
+       runtime ("dangerous") permission: declaring it here only makes it
+       requestable. The user still has to grant it. -->
+  <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+</manifest>
