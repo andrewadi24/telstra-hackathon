@@ -39,7 +39,21 @@ Each member is `ok` or has a `warning` with a list of issues:
 | `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |
 | `missed_check_in` | The last check-in is older than the interval plus 30 seconds | Yes |
 | `low_battery` | The last reported battery was 15% or less | No |
-| `weak_signal` | The last check-in reported weak or no signal | No |
+| `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
+
+Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
+and `lowPowerMode`. The signal tier comes from the radio when it gives a usable answer:
+
+| Telephony reading | Tier |
+|---|---|
+| `power_off`, `out_of_service` or `emergency_only` | `none` |
+| `in_service`, RSRP -90 dBm or stronger | `good` |
+| `in_service`, RSRP -91 to -105 | `fair` |
+| `in_service`, RSRP -106 to -120 | `weak` |
+| `in_service`, RSRP below -120 | `none` |
+| No reading, an unknown state or no RSRP | the `signal` the phone worked out from its network connection |
+
+The rules and cut-offs are in `status.py` (`signal_tier`).
 
 Where things are in `backend/app/`:
 

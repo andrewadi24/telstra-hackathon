@@ -65,3 +65,32 @@ def test_unreachable_since():
     lost = member(lost_connection_at=START + MINUTE)
     assert unreachable_since(group(), lost, START + 2 * MINUTE) == START + MINUTE
     assert unreachable_since(group(), lost, deadline + MINUTE) == START + MINUTE  # The earlier of the two.
+
+
+# Signal tiers
+
+def reading(state="in_service", rsrp=None, **more):
+    return {"serviceState": state, "rsrp": rsrp, **more}
+
+
+def test_in_service_rsrp_is_placed_in_a_tier():
+    from app.status import signal_tier
+    for rsrp, tier in [(-60, "good"), (-90, "good"), (-91, "fair"), (-105, "fair"), (-106, "weak"),
+                       (-120, "weak"), (-121, "none"), (-140, "none")]:
+        assert signal_tier(reading(rsrp=rsrp), "good") == (tier, "telephony"), rsrp
+
+
+def test_no_normal_service_is_none_whatever_the_last_rsrp_was():
+    from app.status import signal_tier
+    for state in ("out_of_service", "power_off", "emergency_only"):
+        assert signal_tier(reading(state, rsrp=-70), "good") == ("none", "telephony")
+
+
+def test_an_unusable_reading_falls_back_to_the_phones_own_signal():
+    from app.status import signal_tier
+    assert signal_tier(None, "fair") == ("fair", "phone")
+    assert signal_tier(reading(rsrp=None), "weak") == ("weak", "phone")        # in service, no RSRP
+    for state in ("unknown", "unavailable", "permission_denied"):
+        assert signal_tier(reading(state, rsrp=-70), "good") == ("good", "phone")
+    assert signal_tier(None, None) == (None, None)
+    assert signal_tier(reading("unavailable"), None) == (None, None)

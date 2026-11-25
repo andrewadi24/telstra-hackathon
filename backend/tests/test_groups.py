@@ -66,6 +66,8 @@ def test_joining_a_trip_in_progress_counts_as_a_check_in(client, trip, register,
     assert trip.member(priya)["lastCheckInAt"] == clock.now
 
 
+NO_TELEMETRY = {"telephony": None, "charging": None, "lowPowerMode": None, "signalSource": None}
+
 # The trip screen
 
 def test_nobody_has_a_status_before_the_start(group):
@@ -94,7 +96,9 @@ def test_trip_screen_shape(trip, clock):
                 "issues": [],
                 "lastCheckInAt": clock.now - MINUTE,
                 "battery": None,
+                "signal": None,
                 "location": None,
+                "telemetry": NO_TELEMETRY,
             },
             {
                 "phone": trip.sam,
@@ -103,7 +107,9 @@ def test_trip_screen_shape(trip, clock):
                 "issues": [],
                 "lastCheckInAt": clock.now,
                 "battery": 80,
+                "signal": "good",
                 "location": {"latitude": -33.7125, "longitude": 150.3119, "at": clock.now},
+                "telemetry": {**NO_TELEMETRY, "signalSource": "phone"},
             },
         ],
     }
@@ -284,3 +290,64 @@ def test_only_the_leader_deletes_the_group(client, trip):
     assert client.delete(trip.url, headers=trip.andrew_auth).json == {"id": trip.id, "deleted": True}
     assert client.get(trip.url, headers=trip.andrew_auth).status_code == 404
     assert client.get("/api/groups", headers=trip.andrew_auth).json == {"groups": []}
+
+
+# Telemetry on check-ins
+
+RADIO = {"serviceState": "in_service", "rsrp": -98, "rsrq": -11, "technology": "LTE",
+         "apiLevel": 34, "serviceStateAt": 1, "signalAt": 2}
+
+
+def test_check_in_stores_the_telemetry_and_derives_the_signal_from_it(trip):
+    # The phone's network state says "good", but the radio says -98 dBm, which is "fair".
+    trip.check_in(trip.sam_auth, signal="good", charging=False, lowPowerMode=True,
+                  telephony={**RADIO, "extra": "dropped"})
+    sam = trip.member(trip.sam)
+    assert sam["signal"] == "fair"
+    assert sam["telemetry"] == {"telephony": RADIO, "charging": False, "lowPowerMode": True,
+                                "signalSource": "telephony"}
+    assert sam["issues"] == []
+
+
+def test_a_weak_radio_reading_raises_weak_signal_even_if_the_phone_says_good(trip):
+    trip.check_in(trip.sam_auth, signal="good", telephony={**RADIO, "rsrp": -112})
+    assert trip.member(trip.sam)["signal"] == "weak"
+    assert trip.member(trip.sam)["issues"] == ["weak_signal"]
+
+
+def test_without_a_usable_reading_the_phones_own_signal_is_used(trip):
+    trip.check_in(trip.sam_auth, signal="weak", telephony={**RADIO, "serviceState": "permission_denied"})
+    sam = trip.member(trip.sam)
+    assert (sam["signal"], sam["telemetry"]["signalSource"]) == ("weak", "phone")
+
+
+def test_each_check_in_replaces_the_previous_telemetry(trip):
+    trip.check_in(trip.sam_auth, telephony=RADIO, charging=True)
+    trip.check_in(trip.sam_auth, signal="good")
+    sam = trip.member(trip.sam)
+    assert sam["telemetry"] == {"telephony": None, "charging": None, "lowPowerMode": None,
+                                "signalSource": "phone"}
+
+
+def test_malformed_telemetry_is_dropped_and_never_refuses_the_check_in(trip):
+    for bad in ("LTE", [], {"serviceState": "banana"}, {**RADIO, "rsrp": 5}, {**RADIO, "rsrp": "x"},
+                {**RADIO, "technology": "3G"}, {**RADIO, "signalAt": -1}, {**RADIO, "apiLevel": 1.5}):
+        response = trip.check_in(trip.sam_auth, signal="good", telephony=bad, charging="yes", lowPowerMode=1)
+        assert response.status_code == 200, bad
+        sam = trip.member(trip.sam)
+        assert sam["telemetry"]["telephony"] is None and sam["telemetry"]["charging"] is None
+        assert sam["telemetry"]["lowPowerMode"] is None and sam["signal"] == "good"
+
+
+def test_an_old_database_gains_the_telemetry_columns(tmp_path):
+    import sqlite3
+    from app.db import Database
+    path = tmp_path / "old.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE trip_members (group_id TEXT, phone TEXT, signal TEXT)")
+    connection.commit()
+    connection.close()
+    database = Database(path)
+    with database.transaction() as q:
+        columns = {row["name"] for row in q("PRAGMA table_info(trip_members)").fetchall()}
+    assert {"signal_source", "telephony", "charging", "low_power_mode"} <= columns

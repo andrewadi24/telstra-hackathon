@@ -10,6 +10,14 @@ MINUTE = 60_000
 GRACE = 30_000        # A check-in may be this late before it counts as missed.
 LOW_BATTERY = 15      # Percent.
 
+# Signal tiers from the phone's LTE or 5G reading. RSRP is in dBm and closer to 0 is stronger.
+# A reading at or above the first limit is "good", then "fair", then "weak". Below the last is "none".
+RSRP_GOOD = -90
+RSRP_FAIR = -105
+RSRP_WEAK = -120
+# Service states in which the phone has no normal service, whatever the last RSRP was.
+NO_SERVICE_STATES = ("out_of_service", "power_off", "emergency_only")
+
 LOST_CONNECTION = "lost_connection"
 MISSED_CHECK_IN = "missed_check_in"
 LOW_BATTERY_ISSUE = "low_battery"
@@ -22,6 +30,26 @@ def trip_state(group):
     if group["ended_at"] is not None:
         return "ended"
     return "in_progress"
+
+
+def signal_tier(telephony, reported):
+    """The member's signal as (tier, source): good, fair, weak or none, and where it came from.
+
+    `telephony` is the phone's own radio reading (or None). It decides when it gives a usable
+    answer: no normal service is "none", and an in-service reading is placed by its RSRP.
+    Otherwise (no reading, a permission problem, an unknown state, no RSRP) the tier the phone
+    worked out from its network connection, `reported`, is used. (None, None) means nothing is known.
+    """
+    state = (telephony or {}).get("serviceState")
+    rsrp = (telephony or {}).get("rsrp")
+    if state in NO_SERVICE_STATES:
+        return "none", "telephony"
+    if state == "in_service" and rsrp is not None:
+        for tier, limit in (("good", RSRP_GOOD), ("fair", RSRP_FAIR), ("weak", RSRP_WEAK)):
+            if rsrp >= limit:
+                return tier, "telephony"
+        return "none", "telephony"
+    return (reported, "phone") if reported else (None, None)
 
 
 def check_in_deadline(group, member):

@@ -43,7 +43,11 @@ CREATE TABLE IF NOT EXISTS trip_members (         -- one row per person per trip
     phone              TEXT NOT NULL,
     last_check_in_at   INTEGER,
     battery            INTEGER,                   -- 0-100, from the last check-in
-    signal             TEXT,                      -- good, fair, weak or none
+    signal             TEXT,                      -- good, fair, weak or none (see status.signal_tier)
+    signal_source      TEXT,                      -- telephony (the radio reading) or phone (its network state)
+    telephony          TEXT,                      -- the phone's radio reading as JSON, or NULL
+    charging           INTEGER,                   -- 1 plugged in, 0 on battery, NULL unknown
+    low_power_mode     INTEGER,                   -- 1 battery saver on, 0 off, NULL unknown
     latitude           REAL,                      -- last known position
     longitude          REAL,
     location_at        INTEGER,                   -- when that position was recorded
@@ -60,6 +64,10 @@ CREATE TABLE IF NOT EXISTS trip_alerts (          -- pushes already sent, so non
 );
 """
 
+# Columns added after the first version of the schema, for databases created before them.
+ADDED_COLUMNS = {"trip_members": {"signal_source": "TEXT", "telephony": "TEXT",
+                                  "charging": "INTEGER", "low_power_mode": "INTEGER"}}
+
 # Tables from the earlier design. Their data cannot be read by this version.
 OLD_TABLES = ("hike_groups", "hike_group_memberships", "hike_deleted_groups", "hike_push_sent")
 
@@ -71,6 +79,11 @@ class Database:
         with self.transaction() as q:
             for statement in SCHEMA.split(";"):
                 q(statement)
+            for table, columns in ADDED_COLUMNS.items():
+                have = {row["name"] for row in q(f"PRAGMA table_info({table})").fetchall()}
+                for column, kind in columns.items():
+                    if column not in have:
+                        q(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             old = [row["name"] for row in q("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
                    if row["name"] in OLD_TABLES or row["name"].startswith("g_")]
             for table in old:

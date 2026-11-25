@@ -2,6 +2,8 @@
 
 Every route needs a logged-in user. The rules for a member's status are in status.py.
 """
+import json
+import math
 import secrets
 import uuid
 
@@ -10,11 +12,14 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
-from .status import MINUTE, status_and_issues, trip_state
+from .status import MINUTE, signal_tier, status_and_issues, trip_state
 
 groups = Blueprint("groups", __name__)
 
 SIGNALS = ("good", "fair", "weak", "none")
+SERVICE_STATES = ("in_service", "out_of_service", "emergency_only", "power_off",
+                  "unknown", "unavailable", "permission_denied")
+TELEPHONY_FIELDS = ("serviceState", "rsrp", "rsrq", "technology", "apiLevel", "serviceStateAt", "signalAt")
 
 
 # ---------- Helpers ----------
@@ -48,14 +53,53 @@ def group_json(group):
             "checkInMinutes": group["check_in_minutes"]}
 
 
+def in_range(value, low, high):
+    return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+
+
+def clean_telephony(value):
+    """The phone's raw radio reading, or None if it is missing or malformed.
+
+    A bad reading is dropped instead of refused: the app sends its queued check-ins in order and
+    stops at the first refusal, so one odd value must never hold back a hiker's check-ins.
+    Unknown keys are dropped and missing ones become None.
+    """
+    if not isinstance(value, dict) or value.get("serviceState") not in SERVICE_STATES:
+        return None
+    rsrp, rsrq = value.get("rsrp"), value.get("rsrq")
+    if (rsrp is not None and not in_range(rsrp, -200, 0)) or (rsrq is not None and not in_range(rsrq, -50, 30)):
+        return None
+    if value.get("technology") not in (None, "LTE", "NR"):
+        return None
+    for field in ("apiLevel", "serviceStateAt", "signalAt"):
+        entry = value.get(field)
+        if entry is not None and (type(entry) is not int or entry < 0):
+            return None
+    return {field: value.get(field) for field in TELEPHONY_FIELDS}
+
+
+def clean_flag(value):
+    """True or False as sent, stored as 1 or 0. Anything else is unknown (None)."""
+    return int(value) if type(value) is bool else None
+
+
+def flag_json(value):
+    return None if value is None else bool(value)
+
+
 def member_json(group, member, now):
     status, issues = status_and_issues(group, member, now)
     location = None
     if member["latitude"] is not None:
         location = {"latitude": member["latitude"], "longitude": member["longitude"],
                     "at": member["location_at"]}
+    telemetry = {"telephony": json.loads(member["telephony"]) if member["telephony"] else None,
+                 "charging": flag_json(member["charging"]),
+                 "lowPowerMode": flag_json(member["low_power_mode"]),
+                 "signalSource": member["signal_source"]}
     return {"phone": member["phone"], "name": member["name"], "status": status, "issues": issues,
-            "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"], "location": location}
+            "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"],
+            "signal": member["signal"], "location": location, "telemetry": telemetry}
 
 
 def new_join_code(q):
@@ -181,7 +225,12 @@ def set_check_in_interval(group_id):
 def check_in(group_id):
     """ "I'm here": records the time, battery, signal and location of the caller.
 
-    Battery and signal are replaced by what is sent. A check-in without a
+    Also sent with every check-in (and so with every heartbeat): `telephony`, the phone's raw
+    radio reading, and the flags `charging` and `lowPowerMode`. The stored signal tier comes from
+    the telephony reading when it is usable, and from the `signal` the phone sent otherwise
+    (rules in status.signal_tier). A bad telephony or flag value is stored as unknown, not refused.
+
+    Battery, signal and telemetry are replaced by what is sent. A check-in without a
     location keeps the last known one.
     """
     data = json_body()
@@ -197,15 +246,20 @@ def check_in(group_id):
         if not valid:
             raise BadRequest("location needs a latitude (-90 to 90) and a longitude (-180 to 180).")
 
+    telephony = clean_telephony(data.get("telephony"))
+    tier, source = signal_tier(telephony, signal)
+
     now = now_ms()
     with db().transaction() as q:
         group = get_group(q, group_id)
         require_member(q, group, g.phone)
         if trip_state(group) != "in_progress":
             raise Conflict("The trip is not in progress.")
-        q("""UPDATE trip_members SET last_check_in_at=?, lost_connection_at=NULL, battery=?, signal=?
-             WHERE group_id=? AND phone=?""",
-          (now, None if battery is None else round(battery), signal, group_id, g.phone))
+        q("""UPDATE trip_members SET last_check_in_at=?, lost_connection_at=NULL, battery=?, signal=?,
+             signal_source=?, telephony=?, charging=?, low_power_mode=? WHERE group_id=? AND phone=?""",
+          (now, None if battery is None else round(battery), tier, source,
+           json.dumps(telephony) if telephony else None,
+           clean_flag(data.get("charging")), clean_flag(data.get("lowPowerMode")), group_id, g.phone))
         if location:
             q("UPDATE trip_members SET latitude=?, longitude=?, location_at=? WHERE group_id=? AND phone=?",
               (location["latitude"], location["longitude"], now, group_id, g.phone))
