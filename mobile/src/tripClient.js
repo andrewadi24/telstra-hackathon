@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as Battery from 'expo-battery';
 import { API_URL } from './config';
+import { clearSession, getToken, loadSession } from './session';
 
 // Each Expo session represents one member of the shared demonstration trip.
 export const MEMBER_ID = process.env.EXPO_PUBLIC_MEMBER_ID || '4';
@@ -17,6 +18,8 @@ function isMemberCheckIn(key, context) {
 }
 
 export async function api(path, body, method = body ? 'POST' : 'GET', context) {
+  await loadSession(); // Make sure the stored token has been read before the first request.
+  const token = getToken();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
@@ -24,13 +27,22 @@ export async function api(path, body, method = body ? 'POST' : 'GET', context) {
       method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(context?.groupId ? { 'X-Trip-Group-Id': context.groupId, 'X-Trip-Member-Id': context.memberId } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `Server returned ${response.status}`);
+    if (!response.ok) {
+      // A 401 on a request that carried our token means the session is over. Only clear it if it is
+      // still the same token, so a late reply cannot log out a newer login. A wrong password on
+      // /auth/login sends no token, so it never reaches this branch.
+      if (response.status === 401 && token && getToken() === token) await clearSession();
+      const error = new Error(result.error || `Server returned ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
     return result;
   } finally {
     clearTimeout(timeout);

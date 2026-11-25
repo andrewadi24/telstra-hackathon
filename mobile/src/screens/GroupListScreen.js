@@ -8,7 +8,7 @@ export function randomId() {
   return Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 }
 
-export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready }) {
+export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready, profile, onLogout }) {
   const [form, setForm] = useState(null);
   const [name, setName] = useState('');
   const [groupName, setGroupName] = useState('');
@@ -49,8 +49,14 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, ready }
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title="Groups" />
+      <ScreenHeader title="Groups" rightAction={onLogout ? (
+        <Pressable accessibilityRole="button" onPress={onLogout} hitSlop={8}
+          style={({ pressed }) => [styles.logout, pressed && styles.pressed]}>
+          <Text style={styles.buttonText}>Log out</Text>
+        </Pressable>
+      ) : undefined} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {profile ? <Text style={styles.detail}>Signed in as {profile.name} · {profile.phone}</Text> : null}
         {groups.map(group => (
           <Pressable key={group.id} accessibilityRole="button" onPress={() => onOpenGroup(group.id)}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
@@ -108,6 +114,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16,
     borderRadius: 16, backgroundColor: colors.container },
   pressed: { backgroundColor: colors.containerHi },
+  logout: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12,
+    backgroundColor: colors.navPill, borderRadius: 12 },
   info: { flex: 1, gap: 4 },
   name: { color: colors.textPrimary, fontSize: 16, fontWeight: '600' },
   detail: { color: colors.textSecondary, fontSize: 13 },

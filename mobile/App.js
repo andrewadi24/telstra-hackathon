@@ -1,11 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen, randomId } from './src/screens/GroupListScreen';
+import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
+import { RegisterScreen } from './src/screens/RegisterScreen';
+import { clearSession, loadSession, subscribeSession } from './src/session';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
 import { api, discardGroupData, MEMBER_ID } from './src/tripClient';
@@ -34,7 +37,7 @@ function GroupSession({ groupId, memberId, legacyDemoMember, onUpdate }) {
   return null;
 }
 
-export default function App() {
+function MainApp({ profile }) {
   const [memberId, setMemberId] = useState(null);
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
@@ -150,6 +153,12 @@ export default function App() {
     return () => subscription.remove();
   }, [activeTab, viewingMembers]);
 
+  async function logOut() {
+    // Tell the server first so it forgets this device's push token. A failure must not trap the user.
+    try { await api('/auth/logout', undefined, 'POST'); } catch {}
+    await clearSession();
+  }
+
   function selectTab(tab) {
     if (tab === 'groups') setShowMembers(false);
     setActiveTab(tab);
@@ -181,6 +190,8 @@ export default function App() {
             onCreate={createGroup}
             onJoin={joinGroup}
             ready={Boolean(memberId)}
+            profile={profile}
+            onLogout={logOut}
           />
         )}
       </View>
@@ -194,7 +205,42 @@ export default function App() {
   );
 }
 
+// Decides between the login screens and the app. `undefined` means the stored session is still loading.
+export default function App() {
+  const [session, setSession] = useState(undefined);
+  const [authScreen, setAuthScreen] = useState('login');
+
+  useEffect(() => {
+    const unsubscribe = subscribeSession(setSession);
+    // A login that finished while the stored session was loading wins over the stored value.
+    loadSession().then(stored => setSession(current => (current === undefined ? stored : current)));
+    return unsubscribe;
+  }, []);
+
+  if (session === undefined) {
+    return (
+      <View style={styles.loading}>
+        <StatusBar style="light" />
+        <ActivityIndicator color={colors.primary} />
+      </View>
+    );
+  }
+  if (!session) {
+    return (
+      <>
+        <StatusBar style="light" />
+        {authScreen === 'login'
+          ? <LoginScreen onShowRegister={() => setAuthScreen('register')} />
+          : <RegisterScreen onShowLogin={() => setAuthScreen('login')} />}
+      </>
+    );
+  }
+  // Keyed by phone so nothing from a previous account carries over.
+  return <MainApp key={session.profile.phone} profile={session.profile} />;
+}
+
 const styles = StyleSheet.create({
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
