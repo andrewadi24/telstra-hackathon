@@ -19,88 +19,6 @@ import {
 import { colors } from '../theme/colors';
 import { HeartbeatIntervalSelector } from '../components/HeartbeatIntervalSelector';
 
-export const DUMMY_MEMBERS = [
-  {
-    id: '1',
-    name: 'Sam Lee',
-    initials: 'SL',
-    avatarStatus: 'danger',
-    subtitle: '18 min ago · 2.4 km NE',
-    lat: -37.7982,
-    lng: 144.9814,
-    badgeVariant: 'no_signal',
-    summaryGroup: 'danger',
-  },
-  {
-    id: '2',
-    name: 'Priya Nair',
-    initials: 'PN',
-    avatarStatus: 'danger',
-    subtitle: '22 min ago · 620 m NW',
-    lat: -37.8091,
-    lng: 144.9582,
-    badgeVariant: 'no_signal',
-    summaryGroup: 'danger',
-  },
-  {
-    id: '3',
-    name: 'Josh Tan',
-    initials: 'JT',
-    avatarStatus: 'warn',
-    subtitle: '3 min ago · 350 m N',
-    lat: -37.8105,
-    lng: 144.9631,
-    badgeVariant: 'weak',
-    summaryGroup: 'warn',
-  },
-  {
-    id: '4',
-    name: 'Andrew (you)',
-    initials: 'AM',
-    avatarStatus: 'ok',
-    subtitle: 'Just now · Current location',
-    lat: -37.8136,
-    lng: 144.9631,
-    badgeVariant: 'good',
-    summaryGroup: 'ok',
-    isSelf: true,
-    isLeader: true,
-  },
-  {
-    id: '5',
-    name: 'Mia Chen',
-    initials: 'MC',
-    avatarStatus: 'ok',
-    subtitle: '20 min ago · 410 m SW',
-    lat: -37.8162,
-    lng: 144.9598,
-    badgeVariant: 'fair',
-    summaryGroup: 'ok',
-  },
-  {
-    id: '6',
-    name: "Liam O'Brien",
-    initials: 'LO',
-    avatarStatus: 'ok',
-    subtitle: '2 min ago · 120 m E',
-    lat: -37.8136,
-    lng: 144.9645,
-    badgeVariant: 'good',
-    summaryGroup: 'ok',
-  },
-  {
-    id: '7',
-    name: 'Hana Sato',
-    initials: 'HS',
-    avatarStatus: 'ok',
-    subtitle: '4 min ago · 180 m S',
-    lat: -37.8152,
-    lng: 144.9631,
-    badgeVariant: 'good',
-    summaryGroup: 'ok',
-  },
-];
-
 const STALE_MINUTES = 10;
 
 const STATUS_PRIORITY = {
@@ -111,15 +29,9 @@ const STATUS_PRIORITY = {
   good: 2,
 };
 
+// A member who has not checked in yet counts as the longest unseen.
 function getLastSeenMinutes(member) {
-  if (typeof member.lastSeenMinutes === 'number') {
-    return member.lastSeenMinutes;
-  }
-  // for dummy data
-  const text = member.subtitle ?? '';
-  if (/just now/i.test(text)) return 0;
-  const match = text.match(/(\d+)\s*min/i);
-  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+  return typeof member.lastSeenMinutes === 'number' ? member.lastSeenMinutes : Number.MAX_SAFE_INTEGER;
 }
 
 function isSelfMember(member) {
@@ -170,7 +82,7 @@ export function GroupDetailScreen({
   onDeleteGroup,
   heartbeat,
   onChangeInterval,
-  members = DUMMY_MEMBERS,
+  members = [],
   loading = false,
   error = null,
   onRetry,

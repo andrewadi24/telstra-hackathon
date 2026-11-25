@@ -170,7 +170,6 @@ class HeartbeatService : Service() {
       val itemId = item.getString("id")
       val groupId = item.getString("groupId")
       val reply = HeartbeatApi.call(state, "/groups/$groupId/check-in", item.getJSONObject("body"))
-      Log.i(TAG, "Check-in: ${reply?.status ?: "not delivered"}")
       if (reply == null) break
       when {
         reply.status in 200..299 && reply.body?.has("checkedInAt") == true -> {

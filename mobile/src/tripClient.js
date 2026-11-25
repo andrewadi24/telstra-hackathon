@@ -128,15 +128,12 @@ async function sendPending(context) {
     if (!value) continue;
     const { signal, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
     const body = { signal: serverSignal(signal), location, battery, charging, lowPowerMode, telephony };
-    // TEMP-CHECKIN-LOG: remove once the check-in body has been verified on a phone.
-    if (__DEV__) console.log('CHECKIN', JSON.stringify(body));
     try {
       await api(`/groups/${context.groupId}/check-in`, body, 'POST');
     } catch (error) {
       // The server will never accept this sample (trip ended or not running, group deleted, removed
       // from the group), so drop it. Anything else (offline, 5xx, logged out) keeps it for a retry.
       if (![400, 403, 404, 409].includes(error.status)) throw error;
-      if (__DEV__) console.warn('CHECKIN dropped:', error.status, error.message);
     }
     await AsyncStorage.removeItem(key);
   }
