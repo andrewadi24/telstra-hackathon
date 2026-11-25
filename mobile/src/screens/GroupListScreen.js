@@ -6,7 +6,7 @@ import { colors } from '../theme/colors';
 
 const TRIP_STATE_TEXT = { not_started: 'Waiting to start', in_progress: 'Trip started', ended: 'Trip ended' };
 
-export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile, onLogout }) {
+export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile, onLogout, setupMissing, onOpenSetup }) {
   const [form, setForm] = useState(null);
   const [groupName, setGroupName] = useState('');
   const [code, setCode] = useState('');
@@ -50,6 +50,20 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile
       ) : undefined} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {profile ? <Text style={styles.detail}>Signed in as {profile.name} · {profile.phone}</Text> : null}
+        {onOpenSetup ? (
+          <Pressable accessibilityRole="button" onPress={onOpenSetup}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <MaterialIcons name={setupMissing ? 'warning' : 'check-circle'} size={22}
+              color={setupMissing ? colors.warn : colors.ok} />
+            <View style={styles.info}>
+              <Text style={styles.name}>Background check-ins</Text>
+              <Text style={styles.detail}>
+                {setupMissing ? `${setupMissing} ${setupMissing === 1 ? 'setting' : 'settings'} to turn on` : 'All set'}
+              </Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={24} color={colors.textSecondary} />
+          </Pressable>
+        ) : null}
         {groups.map(group => (
           <Pressable key={group.id} accessibilityRole="button" onPress={() => onOpenGroup(group.id)}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}>

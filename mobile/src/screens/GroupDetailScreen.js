@@ -176,6 +176,8 @@ export function GroupDetailScreen({
   onBack,
   onMemberPress,
   onPingMember,
+  setupMissing = 0,
+  onOpenSetup,
 }) {
   const [statusFilter, setStatusFilter] = useState(null);
   const [selectedMember, setSelectedMember] = useState(null);
@@ -265,6 +267,13 @@ export function GroupDetailScreen({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
+            {setupMissing > 0 && state !== 'ended' && (
+              <Pressable accessibilityRole="button" onPress={onOpenSetup}
+                style={({ pressed }) => [styles.tripCard, pressed && styles.pressed]}>
+                <Text style={styles.setupTitle}>Check-ins may stop when the app is closed</Text>
+                <Text style={styles.tripDetail}>Tap to turn on the phone settings they need.</Text>
+              </Pressable>
+            )}
             {groupId && (
               <View style={styles.tripCard}>
                 <Text style={styles.tripText}>Group code  {joinCode}</Text>
@@ -444,6 +453,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   tripText: { color: colors.textPrimary, fontSize: 14, fontWeight: '600' },
+  setupTitle: { color: colors.warn, fontSize: 14, fontWeight: '600' },
   tripDetail: { color: colors.textSecondary, fontSize: 13 },
   tripError: { color: colors.danger, fontSize: 13 },
   deleteLink: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center' },

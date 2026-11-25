@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, AppState, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
+import { useBackgroundSetup } from './src/backgroundSetup';
 import { stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
+import { BackgroundSetupScreen } from './src/screens/BackgroundSetupScreen';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen } from './src/screens/GroupListScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -51,6 +53,9 @@ function MainApp({ profile }) {
   const groupsRevision = useRef(0);
   const previousGroups = useRef([]);
   const serverAnswered = useRef(false);
+  const setup = useBackgroundSetup();
+  const [showSetup, setShowSetup] = useState(false);
+  const setupOpen = showSetup && Boolean(setup.items);
   const [activeTab, setActiveTab] = useState('groups');
   const [showMembers, setShowMembers] = useState(true);
   const topInset = Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 44;
@@ -123,7 +128,7 @@ function MainApp({ profile }) {
     sync();
     const subscription = AppState.addEventListener('change', sync);
     return () => subscription.remove();
-  }, [heartbeatGroups, memberId, loadingGroups]);
+  }, [heartbeatGroups, memberId, loadingGroups, setup.missing]);
 
   const openGroup = useCallback(id => {
     setSelectedGroup(id);
@@ -135,6 +140,8 @@ function MainApp({ profile }) {
   async function askTripPermissions() {
     await ensureLocationPermission();
     await ensureTelephonyPermission();
+    const items = await setup.refresh();
+    if (items?.some(item => !item.done)) setShowSetup(true); // The rest needs the phone's settings.
   }
 
   async function createGroup(name) {
@@ -162,7 +169,9 @@ function MainApp({ profile }) {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (activeTab === 'maps') {
+      if (setupOpen) {
+        setShowSetup(false);
+      } else if (activeTab === 'maps') {
         setActiveTab('groups');
       } else if (viewingMembers) {
         setShowMembers(false);
@@ -172,7 +181,7 @@ function MainApp({ profile }) {
       return true;
     });
     return () => subscription.remove();
-  }, [activeTab, viewingMembers]);
+  }, [activeTab, setupOpen, viewingMembers]);
 
   async function logOut() {
     // Tell the server first so it forgets this device's push token. A failure must not trap the user.
@@ -182,6 +191,7 @@ function MainApp({ profile }) {
   }
 
   function selectTab(tab) {
+    setShowSetup(false);
     if (tab === 'groups') setShowMembers(false);
     setActiveTab(tab);
   }
@@ -193,13 +203,18 @@ function MainApp({ profile }) {
         <GroupSession key={group.id} groupId={group.id} memberId={memberId} onUpdate={updateSession} />
       ))}
       <View style={styles.content}>
-        {activeTab === 'maps' ? (
+        {setupOpen ? (
+          <BackgroundSetupScreen items={setup.items} missing={setup.missing} onRefresh={setup.refresh}
+            onClose={() => setShowSetup(false)} />
+        ) : activeTab === 'maps' ? (
           <MapsScreen onBackToGroups={() => setActiveTab('groups')} />
         ) : viewingMembers ? (
           <GroupDetailScreen
             key={selectedGroupInfo?.id}
             {...(trip || { loading: true, members: [] })}
             onBack={() => setShowMembers(false)}
+            setupMissing={setup.missing}
+            onOpenSetup={() => setShowSetup(true)}
             onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderPhone === memberId
               ? () => deleteGroup(selectedGroupInfo)
               : undefined}
@@ -212,6 +227,8 @@ function MainApp({ profile }) {
             onJoin={joinGroup}
             profile={profile}
             onLogout={logOut}
+            setupMissing={setup.missing}
+            onOpenSetup={setup.items ? () => setShowSetup(true) : undefined}
           />
         )}
       </View>
