@@ -4,17 +4,13 @@ import * as Battery from 'expo-battery';
 import { API_URL } from './config';
 import { clearSession, getToken, loadSession } from './session';
 
-// Each Expo session represents one member of the shared demonstration trip.
-export const MEMBER_ID = process.env.EXPO_PUBLIC_MEMBER_ID || '4';
-function queuePrefix({ groupId, memberId, legacyDemoMember }) {
-  return legacyDemoMember
-    ? `trip:check-in:${memberId}:`
-    : `trip:group:${groupId}:check-in:${memberId}:`;
+// Everything saved on the phone for a trip is keyed by group and member (the logged-in phone number).
+function queuePrefix({ groupId, memberId }) {
+  return `trip:group:${groupId}:check-in:${memberId}:`;
 }
 
 function isMemberCheckIn(key, context) {
-  if (key.startsWith(queuePrefix(context))) return true;
-  return context.legacyDemoMember && key.startsWith('trip:check-in:') && key.includes(`:${context.memberId}:`);
+  return key.startsWith(queuePrefix(context));
 }
 
 export async function api(path, body, method = body ? 'POST' : 'GET') {
@@ -50,9 +46,7 @@ export async function api(path, body, method = body ? 'POST' : 'GET') {
 
 export async function queueCheckIn(location, observedAt, heartbeatAt, context, canSave) {
   // A restart or a clock correction can revisit a boundary. Keep the original sample.
-  const marker = context.legacyDemoMember
-    ? `trip:last-heartbeat:${context.memberId}`
-    : `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
+  const marker = `trip:group:${context.groupId}:last-heartbeat:${context.memberId}`;
   if (heartbeatAt != null && Number(await AsyncStorage.getItem(marker)) >= heartbeatAt) return;
   const [network, battery] = await Promise.all([
     NetInfo.fetch().catch(() => null),
@@ -82,10 +76,16 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
 
 export async function discardGroupData(groups) {
   const prefixes = groups.map(group => `trip:group:${group.id}:`);
-  const removedDefault = groups.some(group => group.isDefault);
-  if (removedDefault) prefixes.push('trip:check-in:', 'trip:last-heartbeat:');
+  const keys = (await AsyncStorage.getAllKeys()).filter(key => prefixes.some(prefix => key.startsWith(prefix)));
+  if (keys.length) await AsyncStorage.multiRemove(keys);
+}
+
+// On logout: forget this account's queued check-ins, heartbeat markers, clock and cached group list.
+export async function clearUserData(memberId) {
   const keys = (await AsyncStorage.getAllKeys()).filter(key =>
-    prefixes.some(prefix => key.startsWith(prefix)) || (removedDefault && key === 'trip:heartbeat-clock')
+    key === `trip:joined-groups:${memberId}` ||
+    (key.startsWith('trip:group:') && (key.includes(`:check-in:${memberId}:`) ||
+      key.endsWith(`:last-heartbeat:${memberId}`) || key.endsWith(`:heartbeat-clock:${memberId}`)))
   );
   if (keys.length) await AsyncStorage.multiRemove(keys);
 }

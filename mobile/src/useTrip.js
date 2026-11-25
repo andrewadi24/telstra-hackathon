@@ -8,9 +8,9 @@ import { api, flushCheckIns, oldestQueuedAt, queueCheckIn } from './tripClient';
 
 const MINUTE = 60_000;
 
-export function useTrip(groupId, memberId, legacyDemoMember) {
-  const context = useMemo(() => ({ groupId, memberId, legacyDemoMember }), [groupId, memberId, legacyDemoMember]);
-  const clockKey = legacyDemoMember ? 'trip:heartbeat-clock' : `trip:group:${groupId}:heartbeat-clock:${memberId}`;
+export function useTrip(groupId, memberId) {
+  const context = useMemo(() => ({ groupId, memberId }), [groupId, memberId]);
+  const clockKey = `trip:group:${groupId}:heartbeat-clock:${memberId}`;
   const [group, setGroup] = useState(null);
   const [error, setError] = useState(null);
   const location = useRef(null);

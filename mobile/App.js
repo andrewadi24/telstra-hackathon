@@ -11,7 +11,7 @@ import { RegisterScreen } from './src/screens/RegisterScreen';
 import { clearSession, loadSession, subscribeSession } from './src/session';
 import { colors } from './src/theme/colors';
 import { useTrip } from './src/useTrip';
-import { api, discardGroupData } from './src/tripClient';
+import { api, clearUserData, discardGroupData } from './src/tripClient';
 
 const NAV_ITEMS = [
   {
@@ -26,14 +26,14 @@ const NAV_ITEMS = [
   },
 ];
 
-function GroupSession({ groupId, memberId, legacyDemoMember, onUpdate }) {
-  const trip = useTrip(groupId, memberId, legacyDemoMember);
+function GroupSession({ groupId, memberId, onUpdate }) {
+  const trip = useTrip(groupId, memberId);
   const signature = JSON.stringify({ groupName: trip.groupName, heartbeat: trip.heartbeat,
     joinCode: trip.joinCode, startedAt: trip.startedAt, members: trip.members,
     loading: trip.loading, error: trip.error });
   useEffect(() => {
-    onUpdate(groupId, memberId, trip);
-  }, [groupId, memberId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onMemberPress, trip.onRetry]);
+    onUpdate(groupId, trip);
+  }, [groupId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onMemberPress, trip.onRetry]);
   return null;
 }
 
@@ -54,13 +54,11 @@ function MainApp({ profile }) {
   const selectedGroupInfo = selectedGroup
     ? groups.find(group => group.id === selectedGroup)
     : groups.find(group => group.isDefault);
-  const selectedMemberId = selectedGroupInfo?.memberId ?? memberId;
-  const session = sessions[selectedGroupInfo?.id];
-  const trip = session?.memberId === selectedMemberId ? session?.trip : undefined;
+  const trip = sessions[selectedGroupInfo?.id];
   const viewingMembers = showMembers && (Boolean(selectedGroupInfo) || loadingGroups);
 
-  const updateSession = useCallback((id, memberId, value) => {
-    setSessions(previous => ({ ...previous, [id]: { memberId, trip: value } }));
+  const updateSession = useCallback((id, value) => {
+    setSessions(previous => ({ ...previous, [id]: value }));
   }, []);
 
   // Show the last list for this account straight away, then let the server list replace it.
@@ -149,7 +147,8 @@ function MainApp({ profile }) {
   async function logOut() {
     // Tell the server first so it forgets this device's push token. A failure must not trap the user.
     try { await api('/auth/logout', undefined, 'POST'); } catch {}
-    await clearSession();
+    await clearSession(); // This unmounts the app, so the trip hooks stop before their data is cleared.
+    await clearUserData(memberId).catch(() => {});
   }
 
   function selectTab(tab) {
@@ -161,8 +160,7 @@ function MainApp({ profile }) {
     <View style={[styles.container, { paddingTop: topInset }]}>
       <StatusBar style="light" />
       {groups.map(group => (
-        <GroupSession key={`${group.id}:${group.memberId ?? memberId}`} groupId={group.id}
-          memberId={group.memberId ?? memberId} legacyDemoMember={Boolean(group.memberId)} onUpdate={updateSession} />
+        <GroupSession key={group.id} groupId={group.id} memberId={memberId} onUpdate={updateSession} />
       ))}
       <View style={styles.content}>
         {activeTab === 'maps' ? (
@@ -172,7 +170,7 @@ function MainApp({ profile }) {
             key={selectedGroupInfo?.id}
             {...(trip || { loading: true, members: [] })}
             onBack={() => setShowMembers(false)}
-            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderId === selectedMemberId
+            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderId === memberId
               ? () => deleteGroup(selectedGroupInfo)
               : undefined}
           />
