@@ -10,6 +10,7 @@ export {
   OffRouteIcon,
   SignalBarsIcon,
 } from './Icons';
+export { MapLibreView } from './MapLibreView';
 export { MemberListItem } from './MemberListItem';
 export { MemberStatusSheet } from './MemberStatusSheet';
 export { ScreenHeader } from './ScreenHeader';
