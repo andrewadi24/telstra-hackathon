@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { LeafletMapView } from '../components';
+import { MapLibreView } from '../components';
 import {
   analyzeRouteSignal,
   buildNetworkZones,
@@ -39,7 +41,7 @@ function signalFromNetInfo(network) {
   return network.isConnected ? 'good' : null;
 }
 
-export function MapsScreen({ onBackToGroups }) {
+export function MapsScreen() {
   const [userLocation, setUserLocation] = useState(null);
   const [userSignal, setUserSignal] = useState(null);
   const [locationDenied, setLocationDenied] = useState(false);
@@ -48,7 +50,6 @@ export function MapsScreen({ onBackToGroups }) {
   const [destinationPoint, setDestinationPoint] = useState(null);
   const [startQuery, setStartQuery] = useState('');
   const [destQuery, setDestQuery] = useState('');
-  const [plannerOpen, setPlannerOpen] = useState(false);
   const [activeField, setActiveField] = useState(null); // 'start' | 'dest' | null
   const [pickMode, setPickMode] = useState(null); // 'start' | 'dest' | null
 
@@ -62,7 +63,7 @@ export function MapsScreen({ onBackToGroups }) {
 
   const [followSelf, setFollowSelf] = useState(true);
   const [showSignalLayer, setShowSignalLayer] = useState(true);
-  const [mapStyle, setMapStyle] = useState('topo');
+  const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
 
   const cameraCounter = useRef(0);
@@ -86,6 +87,7 @@ export function MapsScreen({ onBackToGroups }) {
           return;
         }
         setLocationDenied(false);
+
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
         if (active && lastKnown?.coords) {
           const fix = {
@@ -100,8 +102,9 @@ export function MapsScreen({ onBackToGroups }) {
           setStartQuery((prev) => prev || 'My location');
           setStatusNotice(null);
         }
+
         const current = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
+          accuracy: Location.Accuracy.High,
         }).catch(() => null);
         if (active && current?.coords) {
           const fix = {
@@ -116,19 +119,26 @@ export function MapsScreen({ onBackToGroups }) {
           setStartQuery((prev) => prev || 'My location');
           setStatusNotice(null);
         }
+
         watcher = await Location.watchPositionAsync(
           {
-            accuracy: Location.Accuracy.Balanced,
+            accuracy: Location.Accuracy.High,
             timeInterval: 5000,
-            distanceInterval: 10,
+            distanceInterval: 15,
           },
           ({ coords }) => {
             if (!active) return;
-            setUserLocation({
+            const fix = {
               latitude: coords.latitude,
               longitude: coords.longitude,
               accuracy: coords.accuracy ?? 25,
-            });
+            };
+            setUserLocation(fix);
+            setStartPoint((prev) =>
+              prev?.isCurrentLocation
+                ? { ...fix, label: 'My location', isCurrentLocation: true }
+                : prev
+            );
             setStatusNotice(null);
           }
         );
@@ -164,15 +174,27 @@ export function MapsScreen({ onBackToGroups }) {
     }
   }, [followSelf, userLocation, requestCamera]);
 
-  const anchorCenter = useMemo(
-    () => startPoint ?? userLocation ?? DEFAULT_CENTER,
-    [startPoint, userLocation]
-  );
+  const zonesRef = useRef([]);
+  const zoneAnchorRef = useRef(null);
 
-  const zones = useMemo(
-    () => buildNetworkZones(anchorCenter, [], userLocation, userSignal),
-    [anchorCenter, userLocation, userSignal]
-  );
+  const anchorCenter = useMemo(() => {
+    const candidate = startPoint ?? userLocation ?? DEFAULT_CENTER;
+    const prev = zoneAnchorRef.current;
+    if (
+      !prev ||
+      Math.abs(candidate.latitude - prev.latitude) > 0.01 ||
+      Math.abs(candidate.longitude - prev.longitude) > 0.01
+    ) {
+      zoneAnchorRef.current = candidate;
+    }
+    return zoneAnchorRef.current;
+  }, [startPoint, userLocation]);
+
+  const zones = useMemo(() => {
+    const built = buildNetworkZones(anchorCenter, [], null, null);
+    zonesRef.current = built;
+    return built;
+  }, [anchorCenter]);
 
   useEffect(() => {
     if (!activeField) {
@@ -247,7 +269,15 @@ export function MapsScreen({ onBackToGroups }) {
     return () => {
       cancelled = true;
     };
-  }, [startPoint, destinationPoint, avoidDeadzones, zones, requestCamera]);
+  }, [
+    startPoint?.latitude,
+    startPoint?.longitude,
+    destinationPoint?.latitude,
+    destinationPoint?.longitude,
+    avoidDeadzones,
+    zones,
+    requestCamera,
+  ]);
 
   function applyPoint(field, point) {
     if (field === 'start') {
@@ -261,9 +291,6 @@ export function MapsScreen({ onBackToGroups }) {
     setPickMode(null);
     setSearchResults([]);
     Keyboard.dismiss();
-    if ((field === 'start' && destinationPoint) || (field === 'dest' && startPoint)) {
-      setPlannerOpen(false);
-    }
   }
 
   function handleUseCurrentLocation(field) {
@@ -303,6 +330,43 @@ export function MapsScreen({ onBackToGroups }) {
       longitude: coord.longitude,
       label: `Pinned (${formatCoordLabel(coord)})`,
     });
+  }
+
+  async function handleCenterOnMe() {
+    setStatusNotice(userLocation ? null : 'Checking GPS...');
+    try {
+      const { granted } = await Location.requestForegroundPermissionsAsync();
+      if (!granted) {
+        setLocationDenied(true);
+        setStatusNotice(null);
+        return;
+      }
+      const pos =
+        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(
+          () => null
+        )) ||
+        (await Location.getLastKnownPositionAsync().catch(() => null));
+      if (pos?.coords) {
+        const fix = {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy ?? 25,
+        };
+        setUserLocation(fix);
+        setStartPoint((prev) =>
+          prev?.isCurrentLocation
+            ? { ...fix, label: 'My location', isCurrentLocation: true }
+            : prev
+        );
+        setFollowSelf(true);
+        setStatusNotice(null);
+        requestCamera({ latitude: fix.latitude, longitude: fix.longitude, zoom: 15 });
+      } else {
+        setStatusNotice('No GPS fix yet. Set a location in emulator Extended Controls.');
+      }
+    } catch {
+      setStatusNotice('Unable to read GPS location.');
+    }
   }
 
   const quickWaypoints = useMemo(() => {
@@ -347,137 +411,134 @@ export function MapsScreen({ onBackToGroups }) {
     };
   }, [routeData]);
 
-  const summaryPillLabel = destinationPoint
-    ? `${startPoint?.label ?? 'Start'} → ${destinationPoint.label}`
-    : 'Set start & destination';
-
   return (
-    <View style={styles.root}>
-      <LeafletMapView
-        initialCenter={anchorCenter}
-        mapStyle={mapStyle}
-        showSignalLayer={showSignalLayer}
-        zones={zones}
-        routeSegments={routeData?.analysis?.segments ?? []}
-        startPoint={startPoint}
-        destinationPoint={destinationPoint}
-        userLocation={userLocation}
-        cameraRequest={cameraRequest}
-        onMapTap={handleMapTap}
-        onUserPan={() => setFollowSelf(false)}
-      />
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <View style={styles.mapStage}>
+        <MapLibreView
+          initialCenter={anchorCenter}
+          mapStyle={mapStyle}
+          showSignalLayer={showSignalLayer}
+          zones={zones}
+          routeSegments={routeData?.analysis?.segments ?? []}
+          startPoint={startPoint}
+          destinationPoint={destinationPoint}
+          userLocation={userLocation}
+          cameraRequest={cameraRequest}
+          onMapTap={handleMapTap}
+          onUserPan={() => setFollowSelf(false)}
+        />
 
-      <View style={styles.topOverlay} pointerEvents="box-none">
-        <View style={styles.topBarRow} pointerEvents="box-none">
-          {onBackToGroups ? (
-            <Pressable
-              onPress={onBackToGroups}
-              accessibilityRole="button"
-              accessibilityLabel="Back to Groups"
-              style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="arrow-back" size={20} color={colors.textPrimary} />
-            </Pressable>
+        <View style={styles.topLeftOverlay} pointerEvents="box-none">
+          {showSignalLayer ? (
+            <View style={styles.topSignalBar}>
+              <View style={styles.gradientTrack}>
+                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.no_signal.color }]} />
+                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.weak.color }]} />
+                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.fair.color }]} />
+                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.good.color }]} />
+              </View>
+              <View style={styles.gradientLabels}>
+                <Text style={styles.gradientLabelText}>Deadzone</Text>
+                <Text style={styles.gradientLabelText}>Weak</Text>
+                <Text style={styles.gradientLabelText}>Good</Text>
+              </View>
+            </View>
           ) : null}
 
+          {pickMode ? (
+            <View style={styles.pickBanner}>
+              <Text style={styles.pickBannerText}>
+                Tap map to set {pickMode === 'start' ? 'Start' : 'Destination'}
+              </Text>
+              <Pressable
+                onPress={() => setPickMode(null)}
+                accessibilityRole="button"
+                style={styles.pickCancelBtn}
+              >
+                <Text style={styles.pickCancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {locationDenied ? (
+            <View style={styles.noticeBanner}>
+              <Text style={styles.noticeText}>
+                Location off. Use "Pick on map" or search below.
+              </Text>
+            </View>
+          ) : statusNotice ? (
+            <View style={styles.noticeBanner}>
+              <Text style={styles.noticeText}>{statusNotice}</Text>
+              <Pressable
+                onPress={() => setStatusNotice(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss notice"
+                style={styles.inlineIconBtn}
+              >
+                <MaterialIcons name="close" size={18} color={colors.textPrimary} />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.topRightPill}>
           <Pressable
-            onPress={() => {
-              setPlannerOpen((open) => !open);
-              setActiveField(null);
-            }}
+            onPress={() =>
+              setMapStyle((s) =>
+                s === 'positron' ? 'liberty' : s === 'liberty' ? 'fiord' : 'positron'
+              )
+            }
             accessibilityRole="button"
-            accessibilityLabel="Plan route"
-            style={({ pressed }) => [styles.searchPill, pressed && styles.pressed]}
+            accessibilityLabel={`Switch map style (current: ${mapStyle})`}
+            style={({ pressed }) => [styles.pillHalfTop, pressed && styles.pressed]}
           >
-            <MaterialIcons name="search" size={18} color={colors.primary} />
-            <Text style={styles.searchPillText} numberOfLines={1}>
-              {summaryPillLabel}
-            </Text>
+            <MaterialIcons name="layers" size={21} color={colors.textPrimary} />
+          </Pressable>
+          <View style={styles.pillDivider} />
+          <Pressable
+            onPress={() => setShowSignalLayer((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={showSignalLayer ? 'Hide cellular signal overlay' : 'Show cellular signal overlay'}
+            style={({ pressed }) => [
+              styles.pillHalfBottom,
+              showSignalLayer && styles.pillHalfActive,
+              pressed && styles.pressed,
+            ]}
+          >
             <MaterialIcons
-              name={plannerOpen ? 'expand-less' : 'expand-more'}
-              size={20}
-              color={colors.textSecondary}
+              name="cell-tower"
+              size={21}
+              color={showSignalLayer ? colors.surface : colors.textPrimary}
             />
           </Pressable>
         </View>
 
-        {plannerOpen ? (
-          <View style={styles.plannerCard}>
-            <View style={styles.inputsColumn}>
-              <View style={styles.inputRow}>
-                <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
-                <TextInput
-                  value={startQuery}
-                  onChangeText={(text) => {
-                    setStartQuery(text);
-                    setActiveField('start');
-                  }}
-                  onFocus={() => setActiveField('start')}
-                  placeholder="Starting point"
-                  placeholderTextColor={colors.textSecondary}
-                  style={styles.input}
-                  accessibilityLabel="Starting point"
-                  returnKeyType="search"
-                />
-                {startQuery ? (
-                  <Pressable
-                    onPress={() => {
-                      setStartPoint(null);
-                      setStartQuery('');
-                      setActiveField('start');
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear starting point"
-                    style={styles.inlineIconBtn}
-                  >
-                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
-                  </Pressable>
-                ) : null}
-              </View>
+        <Pressable
+          onPress={handleCenterOnMe}
+          accessibilityRole="button"
+          accessibilityLabel="Center on my location"
+          style={({ pressed }) => [
+            styles.bottomLeftLocationBtn,
+            followSelf && styles.locationBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <MaterialIcons
+            name="near-me"
+            size={21}
+            color={followSelf ? colors.surface : colors.textPrimary}
+          />
+        </Pressable>
+      </View>
 
-              <View style={styles.inputDivider} />
+      <View style={styles.bottomSheet}>
+        <View style={styles.sheetHandle} />
 
-              <View style={styles.inputRow}>
-                <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
-                <TextInput
-                  value={destQuery}
-                  onChangeText={(text) => {
-                    setDestQuery(text);
-                    setActiveField('dest');
-                  }}
-                  onFocus={() => setActiveField('dest')}
-                  placeholder="Destination"
-                  placeholderTextColor={colors.textSecondary}
-                  style={styles.input}
-                  accessibilityLabel="Destination"
-                  returnKeyType="search"
-                />
-                {destQuery ? (
-                  <Pressable
-                    onPress={handleClearRoute}
-                    accessibilityRole="button"
-                    accessibilityLabel="Clear destination"
-                    style={styles.inlineIconBtn}
-                  >
-                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-
-            <Pressable
-              onPress={handleSwapPoints}
-              accessibilityRole="button"
-              accessibilityLabel="Swap starting point and destination"
-              style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-        ) : null}
-
-        {plannerOpen && activeField ? (
-          <View style={styles.suggestionsCard}>
+        {activeField ? (
+          <View style={styles.suggestionsWrap}>
             <View style={styles.quickActionRow}>
               <Pressable
                 onPress={() => handleUseCurrentLocation(activeField)}
@@ -491,7 +552,6 @@ export function MapsScreen({ onBackToGroups }) {
                 onPress={() => {
                   setPickMode(activeField);
                   setActiveField(null);
-                  setPlannerOpen(false);
                   Keyboard.dismiss();
                 }}
                 accessibilityRole="button"
@@ -499,6 +559,17 @@ export function MapsScreen({ onBackToGroups }) {
               >
                 <MaterialIcons name="place" size={16} color={colors.primary} />
                 <Text style={styles.quickChipText}>Pick on map</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setActiveField(null);
+                  Keyboard.dismiss();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Close search"
+                style={styles.dismissSearchBtn}
+              >
+                <MaterialIcons name="expand-more" size={22} color={colors.textSecondary} />
               </Pressable>
             </View>
 
@@ -525,7 +596,7 @@ export function MapsScreen({ onBackToGroups }) {
                   accessibilityRole="button"
                   style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
                 >
-                  <MaterialIcons name="location-on" size={20} color={colors.textSecondary} />
+                  <MaterialIcons name="location-on" size={19} color={colors.textSecondary} />
                   <View style={styles.suggestionTextCol}>
                     <Text style={styles.suggestionTitle} numberOfLines={1}>
                       {place.label}
@@ -553,7 +624,7 @@ export function MapsScreen({ onBackToGroups }) {
                       accessibilityRole="button"
                       style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
                     >
-                      <MaterialIcons name="terrain" size={20} color={colors.primary} />
+                      <MaterialIcons name="terrain" size={19} color={colors.primary} />
                       <View style={styles.suggestionTextCol}>
                         <Text style={styles.suggestionTitle}>{wp.label}</Text>
                         <Text style={styles.suggestionDetail}>{wp.detail}</Text>
@@ -565,160 +636,90 @@ export function MapsScreen({ onBackToGroups }) {
           </View>
         ) : null}
 
-        {pickMode ? (
-          <View style={styles.pickBanner}>
-            <Text style={styles.pickBannerText}>
-              Tap on map to set {pickMode === 'start' ? 'Starting point' : 'Destination'}
-            </Text>
-            <Pressable
-              onPress={() => setPickMode(null)}
-              accessibilityRole="button"
-              style={styles.pickCancelBtn}
-            >
-              <Text style={styles.pickCancelText}>Cancel</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {locationDenied ? (
-          <View style={styles.noticeBanner}>
-            <Text style={styles.noticeText}>
-              Location off. Use "Pick on map" or search to set your start.
-            </Text>
-          </View>
-        ) : statusNotice ? (
-          <View style={styles.noticeBanner}>
-            <Text style={styles.noticeText}>{statusNotice}</Text>
-            <Pressable
-              onPress={() => setStatusNotice(null)}
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss notice"
-              style={styles.inlineIconBtn}
-            >
-              <MaterialIcons name="close" size={18} color={colors.textPrimary} />
-            </Pressable>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.rightControls}>
-        <Pressable
-          onPress={() =>
-            setMapStyle((s) => (s === 'topo' ? 'dark' : s === 'dark' ? 'street' : 'topo'))
-          }
-          accessibilityRole="button"
-          accessibilityLabel={`Map style: ${mapStyle}`}
-          style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
-        >
-          <MaterialIcons name="layers" size={20} color={colors.textPrimary} />
-        </Pressable>
-
-        <Pressable
-          onPress={() => setShowSignalLayer((v) => !v)}
-          accessibilityRole="button"
-          accessibilityLabel={showSignalLayer ? 'Hide signal heatmap' : 'Show signal heatmap'}
-          style={({ pressed }) => [
-            styles.circleBtn,
-            showSignalLayer && styles.circleBtnActive,
-            pressed && styles.pressed,
-          ]}
-        >
-          <MaterialIcons
-            name="cell-tower"
-            size={20}
-            color={showSignalLayer ? colors.surface : colors.textPrimary}
-          />
-        </Pressable>
-
-        <Pressable
-          onPress={async () => {
-            if (userLocation) {
-              setFollowSelf(true);
-              setStatusNotice(null);
-              requestCamera({
-                latitude: userLocation.latitude,
-                longitude: userLocation.longitude,
-                zoom: 15,
-              });
-              return;
-            }
-            setStatusNotice('Checking GPS...');
-            try {
-              const { granted } = await Location.requestForegroundPermissionsAsync();
-              if (!granted) {
-                setLocationDenied(true);
-                setStatusNotice(null);
-                return;
-              }
-              const pos =
-                (await Location.getLastKnownPositionAsync().catch(() => null)) ||
-                (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Low }).catch(
-                  () => null
-                ));
-              if (pos?.coords) {
-                const fix = {
-                  latitude: pos.coords.latitude,
-                  longitude: pos.coords.longitude,
-                  accuracy: pos.coords.accuracy ?? 35,
-                };
-                setUserLocation(fix);
-                setFollowSelf(true);
-                setStatusNotice(null);
-                requestCamera({ latitude: fix.latitude, longitude: fix.longitude, zoom: 15 });
-              } else {
-                setStatusNotice(
-                  'No GPS fix yet. On an emulator, set a location in Extended Controls (...) > Location.'
-                );
-              }
-            } catch {
-              setStatusNotice('Unable to read GPS location.');
-            }
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Center on my location"
-          style={({ pressed }) => [
-            styles.circleBtn,
-            followSelf && styles.circleBtnActive,
-            pressed && styles.pressed,
-          ]}
-        >
-          <MaterialIcons
-            name="my-location"
-            size={20}
-            color={followSelf ? colors.surface : colors.textPrimary}
-          />
-        </Pressable>
-      </View>
-
-      <View style={styles.bottomStack} pointerEvents="box-none">
-        {showSignalLayer ? (
-          <View style={styles.gradientLegendBar}>
-            <View style={styles.gradientTrack}>
-              <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.no_signal.color }]} />
-              <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.weak.color }]} />
-              <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.fair.color }]} />
-              <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.good.color }]} />
+        <View style={styles.routeInputsCard}>
+          <View style={styles.inputsColumn}>
+            <View style={styles.inputRow}>
+              <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+              <TextInput
+                value={startQuery}
+                onChangeText={(text) => {
+                  setStartQuery(text);
+                  setActiveField('start');
+                }}
+                onFocus={() => setActiveField('start')}
+                placeholder="Starting point"
+                placeholderTextColor={colors.textSecondary}
+                style={styles.input}
+                accessibilityLabel="Starting point"
+                returnKeyType="search"
+              />
+              {startQuery ? (
+                <Pressable
+                  onPress={() => {
+                    setStartPoint(null);
+                    setStartQuery('');
+                    setActiveField('start');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear starting point"
+                  style={styles.inlineIconBtn}
+                >
+                  <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
             </View>
-            <View style={styles.gradientLabels}>
-              <Text style={styles.gradientLabelText}>Deadzone</Text>
-              <Text style={styles.gradientLabelText}>Weak</Text>
-              <Text style={styles.gradientLabelText}>Good</Text>
+
+            <View style={styles.inputDivider} />
+
+            <View style={styles.inputRow}>
+              <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+              <TextInput
+                value={destQuery}
+                onChangeText={(text) => {
+                  setDestQuery(text);
+                  setActiveField('dest');
+                }}
+                onFocus={() => setActiveField('dest')}
+                placeholder="Destination"
+                placeholderTextColor={colors.textSecondary}
+                style={styles.input}
+                accessibilityLabel="Destination"
+                returnKeyType="search"
+              />
+              {destQuery ? (
+                <Pressable
+                  onPress={handleClearRoute}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear destination"
+                  style={styles.inlineIconBtn}
+                >
+                  <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
             </View>
           </View>
-        ) : null}
+
+          <Pressable
+            onPress={handleSwapPoints}
+            accessibilityRole="button"
+            accessibilityLabel="Swap starting point and destination"
+            style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
+          >
+            <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
+          </Pressable>
+        </View>
 
         {routeData && routeSignalBanner ? (
-          <View style={styles.bottomSheet}>
-            <View style={styles.sheetHandle} />
-            <View style={styles.bottomHeader}>
-              <View style={styles.bottomTitleCol}>
-                <Text style={styles.bottomTitle}>
+          <View style={styles.routeSummary}>
+            <View style={styles.routeSummaryHeader}>
+              <View style={styles.routeTitleCol}>
+                <Text style={styles.routeTitle}>
                   {formatDuration(routeData.durationSeconds)} · {formatDistance(routeData.distanceMeters)}
                   {routeData.isFallback ? ' (Direct)' : ''}
                 </Text>
                 <Text
                   style={[
-                    styles.bottomSubtitle,
+                    styles.routeSubtitle,
                     routeSignalBanner.tone === 'danger' && { color: colors.danger },
                     routeSignalBanner.tone === 'warn' && { color: colors.warn },
                     routeSignalBanner.tone === 'ok' && { color: colors.ok },
@@ -727,18 +728,24 @@ export function MapsScreen({ onBackToGroups }) {
                   {routeSignalBanner.title}
                 </Text>
               </View>
-              {routing ? (
-                <ActivityIndicator size="small" color={colors.primary} />
-              ) : (
-                <Pressable
-                  onPress={handleClearRoute}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close route"
-                  style={styles.closeBtn}
-                >
-                  <MaterialIcons name="close" size={20} color={colors.textPrimary} />
-                </Pressable>
-              )}
+              {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+              <Pressable
+                onPress={() => setAvoidDeadzones((v) => !v)}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  avoidDeadzones ? styles.avoidBtnActive : styles.avoidBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <MaterialIcons
+                  name="shield"
+                  size={16}
+                  color={avoidDeadzones ? colors.surface : colors.textPrimary}
+                />
+                <Text style={avoidDeadzones ? styles.avoidBtnActiveText : styles.avoidBtnText}>
+                  {avoidDeadzones ? 'Avoiding' : 'Avoid'}
+                </Text>
+              </Pressable>
             </View>
 
             {routeData.analysis?.breakdown ? (
@@ -758,28 +765,10 @@ export function MapsScreen({ onBackToGroups }) {
                 })}
               </View>
             ) : null}
-
-            <Pressable
-              onPress={() => setAvoidDeadzones((v) => !v)}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                avoidDeadzones ? styles.primaryBtn : styles.secondaryBtn,
-                pressed && styles.pressed,
-              ]}
-            >
-              <MaterialIcons
-                name="shield"
-                size={18}
-                color={avoidDeadzones ? colors.surface : colors.textPrimary}
-              />
-              <Text style={avoidDeadzones ? styles.primaryBtnText : styles.secondaryBtnText}>
-                {avoidDeadzones ? 'Avoiding deadzones' : 'Avoid deadzones'}
-              </Text>
-            </Pressable>
           </View>
         ) : null}
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -788,59 +777,169 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.surface,
   },
-  topOverlay: {
+  mapStage: {
+    flex: 1,
+    position: 'relative',
+  },
+  topLeftOverlay: {
     position: 'absolute',
     top: 12,
     left: 12,
-    right: 68,
+    right: 72,
     gap: 8,
   },
-  topBarRow: {
+  topSignalBar: {
+    backgroundColor: 'rgba(15, 21, 17, 0.90)',
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  gradientTrack: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    height: 6,
+    borderRadius: 3,
+    overflow: 'hidden',
   },
-  circleBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(27, 33, 29, 0.94)',
+  gradientStop: {
+    flex: 1,
+  },
+  gradientLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  gradientLabelText: {
+    color: colors.textPrimary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  topRightPill: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(15, 21, 17, 0.92)',
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+    overflow: 'hidden',
+  },
+  pillHalfTop: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.borderSubtle,
+    marginHorizontal: 8,
+  },
+  pillHalfBottom: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillHalfActive: {
+    backgroundColor: colors.primary,
+  },
+  bottomLeftLocationBtn: {
+    position: 'absolute',
+    left: 14,
+    bottom: 34,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(15, 21, 17, 0.92)',
     borderWidth: 1,
     borderColor: colors.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  circleBtnActive: {
+  locationBtnActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  searchPill: {
+  pickBanner: {
+    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    borderColor: colors.primary,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pickBannerText: {
     flex: 1,
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  pickCancelBtn: {
+    minHeight: 36,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+    backgroundColor: colors.containerHi,
+    borderRadius: 8,
+  },
+  pickCancelText: {
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  noticeBanner: {
+    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    borderColor: colors.warn,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 22,
-    backgroundColor: 'rgba(27, 33, 29, 0.94)',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
   },
-  searchPillText: {
+  noticeText: {
     flex: 1,
     color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 12,
+    lineHeight: 17,
   },
-  plannerCard: {
+  bottomSheet: {
+    marginTop: -20,
+    zIndex: 10,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 14,
+    gap: 10,
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.borderSubtle,
+    alignSelf: 'center',
+    marginBottom: 2,
+  },
+  routeInputsCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: 'rgba(27, 33, 29, 0.96)',
+    backgroundColor: colors.container,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     gap: 8,
   },
   inputsColumn: {
@@ -882,18 +981,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  suggestionsCard: {
-    backgroundColor: 'rgba(27, 33, 29, 0.97)',
-    borderRadius: 16,
+  suggestionsWrap: {
+    backgroundColor: colors.container,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    maxHeight: 220,
+    maxHeight: 200,
     overflow: 'hidden',
   },
   quickActionRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    padding: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
   },
@@ -903,21 +1004,27 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: colors.containerHi,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    minHeight: 40,
     borderRadius: 10,
-    minHeight: 44,
   },
   quickChipText: {
     color: colors.primary,
     fontSize: 13,
     fontWeight: '600',
   },
+  dismissSearchBtn: {
+    marginLeft: 'auto',
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   searchStatusText: {
     color: colors.textSecondary,
@@ -927,18 +1034,18 @@ const styles = StyleSheet.create({
     color: colors.warn,
     fontSize: 13,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 8,
   },
   suggestionsList: {
-    maxHeight: 150,
+    maxHeight: 136,
   },
   suggestionItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    minHeight: 48,
+    paddingVertical: 9,
+    minHeight: 44,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
   },
@@ -953,141 +1060,57 @@ const styles = StyleSheet.create({
   suggestionDetail: {
     color: colors.textSecondary,
     fontSize: 12,
-    marginTop: 2,
+    marginTop: 1,
   },
-  rightControls: {
-    position: 'absolute',
-    right: 12,
-    top: 12,
+  routeSummary: {
     gap: 8,
+    paddingTop: 2,
   },
-  pickBanner: {
-    backgroundColor: 'rgba(27, 33, 29, 0.96)',
-    borderColor: colors.primary,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+  routeSummaryHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 10,
   },
-  pickBannerText: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  pickCancelBtn: {
-    minHeight: 36,
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-    backgroundColor: colors.containerHi,
-    borderRadius: 8,
-  },
-  pickCancelText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  noticeBanner: {
-    backgroundColor: 'rgba(27, 33, 29, 0.96)',
-    borderColor: colors.warn,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  noticeText: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  bottomStack: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    gap: 10,
-  },
-  gradientLegendBar: {
-    marginHorizontal: 12,
-    marginBottom: 12,
-    backgroundColor: 'rgba(27, 33, 29, 0.94)',
-    borderColor: colors.borderSubtle,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
-  },
-  gradientTrack: {
-    flexDirection: 'row',
-    height: 6,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  gradientStop: {
-    flex: 1,
-  },
-  gradientLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  gradientLabelText: {
-    color: colors.textPrimary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  bottomSheet: {
-    backgroundColor: colors.container,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 14,
-    gap: 10,
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.borderSubtle,
-    alignSelf: 'center',
-  },
-  bottomHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  bottomTitleCol: {
+  routeTitleCol: {
     flex: 1,
     gap: 2,
   },
-  bottomTitle: {
+  routeTitle: {
     color: colors.textPrimary,
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: '700',
   },
-  bottomSubtitle: {
+  routeSubtitle: {
     color: colors.textSecondary,
     fontSize: 13,
   },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.containerHi,
+  avoidBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.containerHi,
+    minHeight: 40,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  avoidBtnActive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.primary,
+    minHeight: 40,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+  },
+  avoidBtnText: {
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  avoidBtnActiveText: {
+    color: colors.surface,
+    fontSize: 13,
+    fontWeight: '600',
   },
   signalBarTrack: {
     flexDirection: 'row',
@@ -1099,36 +1122,6 @@ const styles = StyleSheet.create({
   },
   signalBarFill: {
     height: 6,
-  },
-  primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.primary,
-    minHeight: 44,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-  },
-  primaryBtnText: {
-    color: colors.surface,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: colors.containerHi,
-    minHeight: 44,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-  },
-  secondaryBtnText: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '600',
   },
   pressed: {
     opacity: 0.85,
