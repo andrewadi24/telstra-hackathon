@@ -166,6 +166,7 @@ export function GroupDetailScreen({
   joinCode,
   state,
   onStartTrip,
+  onEndTrip,
   onDeleteGroup,
   heartbeat,
   onChangeInterval,
@@ -183,6 +184,9 @@ export function GroupDetailScreen({
   const [selectedMember, setSelectedMember] = useState(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState('');
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -197,6 +201,20 @@ export function GroupDetailScreen({
       setStartError(cause.message || 'Unable to start the trip.');
     } finally {
       setStarting(false);
+    }
+  }
+
+  async function endTrip() {
+    if (ending) return;
+    setEnding(true);
+    setEndError('');
+    try {
+      await onEndTrip();
+      setConfirmEnd(false);
+    } catch (cause) {
+      setEndError(cause.message || 'Unable to end the trip.');
+    } finally {
+      setEnding(false);
     }
   }
 
@@ -288,6 +306,34 @@ export function GroupDetailScreen({
                   </Pressable>
                 )}
                 {startError ? <Text style={styles.tripError}>{startError}</Text> : null}
+                {onEndTrip && (
+                  confirmEnd ? (
+                    <View style={styles.deleteConfirmation}>
+                      <Text style={styles.tripDetail}>
+                        End the trip only when everyone is back. Check-ins and alerts stop for the whole group, and the trip cannot be restarted.
+                      </Text>
+                      {endError ? (
+                        <Text accessibilityLiveRegion="polite" style={styles.tripError}>{endError}</Text>
+                      ) : null}
+                      <View style={styles.deleteActions}>
+                        <Pressable accessibilityRole="button" disabled={ending}
+                          style={styles.startButton} onPress={() => setConfirmEnd(false)}>
+                          <Text style={styles.actionButtonText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="button" disabled={ending}
+                          style={[styles.startButton, styles.deleteButton]} onPress={endTrip}>
+                          <Text style={styles.actionButtonText}>{ending ? 'Ending…' : 'End for everyone'}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : (
+                    <Pressable accessibilityRole="button" disabled={confirmDelete}
+                      onPress={() => { setEndError(''); setConfirmEnd(true); }}
+                      style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}>
+                      <Text style={styles.actionButtonText}>End trip</Text>
+                    </Pressable>
+                  )
+                )}
                 {onDeleteGroup && (
                   confirmDelete ? (
                     <View style={styles.deleteConfirmation}>
@@ -309,7 +355,7 @@ export function GroupDetailScreen({
                       </View>
                     </View>
                   ) : (
-                    <Pressable accessibilityRole="button" disabled={starting} style={styles.deleteLink}
+                    <Pressable accessibilityRole="button" disabled={starting || Boolean(onEndTrip && confirmEnd)} style={styles.deleteLink}
                       onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>
                       <Text style={styles.deleteText}>Delete group</Text>
                     </Pressable>

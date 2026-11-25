@@ -98,6 +98,18 @@ export function useTrip(groupId, memberId) {
     }
   }, [groupId, refresh]);
 
+  // The background service stops by itself: the app syncs it with the new state, and on phones with the
+  // app closed the server's refusal (409) tells it the trip is over.
+  const endTrip = useCallback(async () => {
+    const result = await api(`/groups/${groupId}/end`, undefined, 'POST');
+    if (mounted.current) {
+      scheduleRevision.current += 1;
+      running.current = false;
+      setGroup(previous => previous ? { ...previous, state: result.state } : previous);
+      await refresh();
+    }
+  }, [groupId, refresh]);
+
   const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
     if (!mounted.current) return;
     // The background service takes over every check-in while it runs, so there is only one sender. It
@@ -218,6 +230,7 @@ export function useTrip(groupId, memberId) {
     heartbeat: intervalMs ? { intervalMs, nextAt: now - (now % intervalMs) + intervalMs } : undefined,
     groupId, joinCode: group?.joinCode, state,
     onStartTrip: groupId && state === 'not_started' && isLeader ? startTrip : undefined,
+    onEndTrip: groupId && state === 'in_progress' && isLeader ? endTrip : undefined,
     onChangeInterval: isLeader && state !== 'ended' ? changeInterval : undefined,
     groupName: group?.name, loading: !group && !error, error, onRetry: refresh,
     members: (group?.members || []).map(m => toMember(m, {

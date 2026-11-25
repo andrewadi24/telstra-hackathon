@@ -38,7 +38,7 @@ function GroupSession({ groupId, memberId, onUpdate }) {
     loading: trip.loading, error: trip.error });
   useEffect(() => {
     onUpdate(groupId, trip);
-  }, [groupId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onMemberPress, trip.onRetry]);
+  }, [groupId, onUpdate, signature, trip.onChangeInterval, trip.onStartTrip, trip.onEndTrip, trip.onMemberPress, trip.onRetry]);
   return null;
 }
 
