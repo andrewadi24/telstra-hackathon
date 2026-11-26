@@ -3,18 +3,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, AppState, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
+import { BottomNavBar, FadingNotice, GroupsIcon, MapIcon } from './src/components';
 import { useBackgroundSetup } from './src/backgroundSetup';
 import { checkInNow, stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
 import { dismissGroupAlerts, ensureNotificationPermission, useAlertTap, usePushRegistration } from './src/push';
 import { BackgroundSetupScreen } from './src/screens/BackgroundSetupScreen';
+import { EmergencyContactScreen } from './src/screens/EmergencyContactScreen';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen } from './src/screens/GroupListScreen';
 import { GroupSettingsScreen } from './src/screens/GroupSettingsScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
-import { clearSession, loadSession, subscribeSession } from './src/session';
+import { clearSession, loadSession, subscribeSession, updateProfile } from './src/session';
 import { ensureLocationPermission } from './src/locationPermission';
 import { ensureTelephonyPermission } from './src/telephony';
 import { colors } from './src/theme/colors';
@@ -59,6 +60,9 @@ function MainApp({ profile }) {
   const setup = useBackgroundSetup();
   const [showSetup, setShowSetup] = useState(false);
   const setupOpen = showSetup && Boolean(setup.items);
+  const [showContact, setShowContact] = useState(false);
+  const [notice, setNotice] = useState('');
+  const clearNotice = useCallback(() => setNotice(''), []);
   const [activeTab, setActiveTab] = useState('maps');
   const [showMembers, setShowMembers] = useState(true);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
@@ -73,6 +77,14 @@ function MainApp({ profile }) {
 
   const updateSession = useCallback((id, value) => {
     setSessions(previous => ({ ...previous, [id]: value }));
+  }, []);
+
+  // The saved profile can be out of date, for example an emergency contact added on another phone.
+  useEffect(() => {
+    let stopped = false;
+    api('/me').then(result => stopped ? undefined : updateProfile(result))
+      .catch(() => {}); // Keep the saved profile while offline.
+    return () => { stopped = true; };
   }, []);
 
   // Show the last list for this account straight away, then let the server list replace it.
@@ -147,6 +159,7 @@ function MainApp({ profile }) {
   const openFromAlert = useCallback(({ groupId, type }) => {
     setActiveTab('groups');
     setShowSetup(false);
+    setShowContact(false);
     openGroup(groupId);
     // The reminder asks for a check-in and there is no button for one, so the tap sends it. If the
     // background service is not running this does nothing: syncHeartbeat above starts it, and it sends
@@ -194,6 +207,8 @@ function MainApp({ profile }) {
         setShowSetup(false);
       } else if (activeTab === 'maps') {
         setActiveTab('groups');
+      } else if (showContact) {
+        setShowContact(false);
       } else if (showGroupSettings) {
         setShowGroupSettings(false);
       } else if (viewingMembers) {
@@ -204,7 +219,7 @@ function MainApp({ profile }) {
       return true;
     });
     return () => subscription.remove();
-  }, [activeTab, setupOpen, viewingMembers, showGroupSettings]);
+  }, [activeTab, setupOpen, showContact, viewingMembers, showGroupSettings]);
 
   async function logOut() {
     // Tell the server first so it forgets this device's push token. A failure must not trap the user.
@@ -215,6 +230,7 @@ function MainApp({ profile }) {
 
   function selectTab(tab) {
     setShowSetup(false);
+    setShowContact(false);
     if (tab === 'groups') {
       setShowMembers(false);
       setShowGroupSettings(false);
@@ -234,6 +250,9 @@ function MainApp({ profile }) {
             onClose={() => setShowSetup(false)} />
         ) : activeTab === 'maps' ? (
           <MapsScreen onBackToGroups={() => setActiveTab('groups')} />
+        ) : showContact ? (
+          <EmergencyContactScreen profile={profile} onClose={() => setShowContact(false)}
+            onSaved={() => { setShowContact(false); setNotice('Emergency contact added'); }} />
         ) : showGroupSettings && selectedGroupInfo ? (
           <GroupSettingsScreen
             key={`settings-${selectedGroupInfo.id}`}
@@ -266,10 +285,12 @@ function MainApp({ profile }) {
             onJoin={joinGroup}
             profile={profile}
             onLogout={logOut}
+            onAddEmergencyContact={profile.emergencyContactPhone ? undefined : () => setShowContact(true)}
             setupMissing={setup.missing}
             onOpenSetup={setup.items ? () => setShowSetup(true) : undefined}
           />
         )}
+        {notice ? <FadingNotice message={notice} onDone={clearNotice} /> : null}
       </View>
       <BottomNavBar
         items={NAV_ITEMS}

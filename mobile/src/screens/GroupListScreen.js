@@ -24,6 +24,7 @@ export function GroupListScreen({
   onJoin,
   profile,
   onLogout,
+  onAddEmergencyContact,
   setupMissing,
   onOpenSetup,
 }) {
@@ -90,6 +91,24 @@ export function GroupListScreen({
           <Text style={styles.detail}>
             Signed in as {profile.name} · {profile.phone}
           </Text>
+        ) : null}
+        {onAddEmergencyContact ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onAddEmergencyContact}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <MaterialIcons name="warning" size={22} color={colors.warn} />
+            <View style={styles.info}>
+              <Text style={styles.name}>Emergency Contact</Text>
+              <Text style={styles.detail}>Add a name and phone number</Text>
+            </View>
+            <MaterialIcons
+              name="chevron-right"
+              size={24}
+              color={colors.textSecondary}
+            />
+          </Pressable>
         ) : null}
         {onOpenSetup ? (
           <Pressable

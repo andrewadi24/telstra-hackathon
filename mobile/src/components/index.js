@@ -1,5 +1,6 @@
 export { AvatarWithStatus } from './AvatarWithStatus';
 export { BottomNavBar } from './BottomNavBar';
+export { FadingNotice } from './FadingNotice';
 export {
   AlertTriangleIcon,
   BackArrowIcon,
