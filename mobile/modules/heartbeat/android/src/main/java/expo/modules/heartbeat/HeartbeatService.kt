@@ -169,7 +169,9 @@ class HeartbeatService : Service() {
       val item = HeartbeatStore.queue(state).firstOrNull() ?: break
       val itemId = item.getString("id")
       val groupId = item.getString("groupId")
-      val reply = HeartbeatApi.call(state, "/groups/$groupId/check-in", item.getJSONObject("body"))
+      // The phone's clock now. With observedAt it tells the server how old a queued check-in is.
+      val body = item.getJSONObject("body").put("sentAt", System.currentTimeMillis())
+      val reply = HeartbeatApi.call(state, "/groups/$groupId/check-in", body)
       if (reply == null) break
       when {
         reply.status in 200..299 && reply.body?.has("checkedInAt") == true -> {

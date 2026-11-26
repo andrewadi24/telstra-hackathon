@@ -31,7 +31,10 @@ internal object DeviceSnapshot {
     val body = JSONObject()
     val position = location(context, locationWaitMs)
     if (position != null) {
-      body.put("location", JSONObject().put("latitude", position.latitude).put("longitude", position.longitude))
+      val fix = JSONObject().put("latitude", position.latitude).put("longitude", position.longitude)
+        .put("observedAt", fixedAt(position))
+      if (position.hasAccuracy()) fix.put("accuracy", position.accuracy.toDouble())
+      body.put("location", fix)
     }
 
     // Battery is a "sticky" broadcast: registering with no receiver returns the latest one straight away.
@@ -49,6 +52,8 @@ internal object DeviceSnapshot {
     // Otherwise "signal" is left out and the server works the tier out from telephony.
     if (!connected(context)) body.put("signal", "none")
     body.put("telephony", JSONObject(TelephonyReader.read(context)))
+    // When this sample was taken. It may be sent much later, so the server needs to know.
+    body.put("observedAt", System.currentTimeMillis())
     return body
   }
 
@@ -62,8 +67,14 @@ internal object DeviceSnapshot {
     listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
       .any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-  private fun isFresh(fix: Location) =
-    SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos < FRESH_MS * 1_000_000
+  // elapsedRealtimeNanos counts from boot and cannot be changed, so it gives a fix's true age.
+  private fun ageNanos(fix: Location) = SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos
+
+  private fun isFresh(fix: Location) = ageNanos(fix) < FRESH_MS * 1_000_000
+
+  // When the fix was made, on the phone's clock (the one observedAt and sentAt use). Location.time is
+  // not used: it can come from the satellites' clock, which need not agree with the phone's.
+  private fun fixedAt(fix: Location) = System.currentTimeMillis() - ageNanos(fix) / 1_000_000
 
   // Listens to every provider and returns the first accurate fix, else the best one heard before the
   // time ran out, else a recent last-known one. The listeners are removed, so GPS is off in between.
