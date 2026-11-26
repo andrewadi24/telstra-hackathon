@@ -5,7 +5,8 @@ import { ActivityIndicator, AppState, BackHandler, Platform, StatusBar as RNStat
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
 import { useBackgroundSetup } from './src/backgroundSetup';
-import { stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
+import { checkInNow, stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
+import { dismissGroupAlerts, ensureNotificationPermission, useAlertTap, usePushRegistration } from './src/push';
 import { BackgroundSetupScreen } from './src/screens/BackgroundSetupScreen';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen } from './src/screens/GroupListScreen';
@@ -140,11 +141,26 @@ function MainApp({ profile }) {
     setShowGroupSettings(false);
   }, []);
 
-  // Android shows one permission dialog at a time, so ask in turn. Neither can fail the join or create.
+  usePushRegistration();
+
+  // A tapped alert opens its trip. The app starts on Maps, so switch tabs as well.
+  const openFromAlert = useCallback(({ groupId, type }) => {
+    setActiveTab('groups');
+    setShowSetup(false);
+    openGroup(groupId);
+    // The reminder asks for a check-in and there is no button for one, so the tap sends it. If the
+    // background service is not running this does nothing: syncHeartbeat above starts it, and it sends
+    // at once when a check-in is due.
+    if (type === 'reminder') checkInNow(groupId);
+  }, [openGroup]);
+  useAlertTap(openFromAlert);
+
+  // Android shows one permission dialog at a time, so ask in turn. None can fail the join or create.
   // This runs before the trip screen opens, so its location watcher finds the permission already granted.
   async function askTripPermissions() {
     await ensureLocationPermission();
     await ensureTelephonyPermission();
+    await ensureNotificationPermission();
     const items = await setup.refresh();
     if (items?.some(item => !item.done)) setShowSetup(true); // The rest needs the phone's settings.
   }
@@ -277,9 +293,12 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Logged out, or the session ended: the background heartbeat must not go on as this account.
+  // Logged out, or the session ended: the background heartbeat must not go on as this account, and its
+  // group alerts come off the screen.
   useEffect(() => {
-    if (session === null) stopHeartbeat();
+    if (session !== null) return;
+    stopHeartbeat();
+    dismissGroupAlerts();
   }, [session]);
 
   if (session === undefined) {

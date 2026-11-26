@@ -2,6 +2,7 @@
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 from app.alerts import check_trips
 
@@ -57,6 +58,7 @@ def test_a_missed_check_in_reminds_the_hiker_first(trip, clock, check, devices, 
     sam_goes_quiet(trip, clock, minutes=6)
     assert check() == [(trip.id, trip.sam, "reminder")]
     assert [(m["to"], m["title"]) for m in expo] == [(SAM_DEVICE, "Please check in")]
+    assert expo[0]["channelId"] == "check-in-reminders"
     assert check() == []  # Not sent twice.
 
 
@@ -68,6 +70,7 @@ def test_two_minutes_later_the_group_is_told(trip, clock, check, devices, expo):
     assert expo[1]["to"] == ANDREW_DEVICE
     assert expo[1]["title"] == "Sam Lee can't be reached"
     assert expo[1]["data"] == {"groupId": trip.id, "phone": trip.sam, "type": "group"}
+    assert expo[1]["channelId"] == "group-alerts"
 
     sam_goes_quiet(trip, clock, minutes=10)
     assert check() == []  # Nothing more after the group alert.
@@ -102,6 +105,33 @@ def test_logging_out_stops_pushes_to_that_device(client, trip, clock, check, dev
     sam_goes_quiet(trip, clock, minutes=6)
     assert check() == [(trip.id, trip.sam, "reminder")]  # Recorded...
     assert expo == []                                    # ...but there is no device to send it to.
+
+
+def test_an_expired_login_gets_no_pushes(app, trip, clock, check, devices, expo):
+    with app.extensions["db"].transaction() as q:
+        q("UPDATE hike_sessions SET expires_at=? WHERE phone=?", (clock.now, trip.sam))
+    sam_goes_quiet(trip, clock, minutes=6)
+    assert check() == [(trip.id, trip.sam, "reminder")]
+    assert expo == []
+
+
+def test_a_refused_push_is_logged_without_the_token(trip, clock, check, devices, monkeypatch, caplog):
+    ticket = {"status": "error", "message": f"{SAM_DEVICE} was refused", "details": {"error": "InvalidCredentials"}}
+    monkeypatch.setattr("app.push.requests.post", lambda url, json, timeout: Mock(json=lambda: {"data": [ticket]}))
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    assert "InvalidCredentials" in caplog.text
+    assert SAM_DEVICE not in caplog.text
+
+
+def test_a_failure_to_reach_expo_is_logged(trip, clock, check, devices, monkeypatch, caplog):
+    def post(url, json, timeout):
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr("app.push.requests.post", post)
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    assert "Could not send 1 push messages through Expo" in caplog.text
 
 
 def test_devices_expo_no_longer_knows_are_forgotten(app, trip, clock, check, devices, monkeypatch):

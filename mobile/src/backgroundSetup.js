@@ -54,7 +54,7 @@ async function readSetup() {
     },
     {
       key: 'notifications', title: 'Allow notifications', done: notifications && status.notifications, action: 'Allow',
-      detail: 'Shows that check-ins are running, and tells you if they stop.',
+      detail: 'Alerts you when someone in your group can\'t be reached, and shows that check-ins are running.',
       run: async () => {
         if (notifications) return openNotificationSettings();
         return requestOrSettings(PERMISSIONS.POST_NOTIFICATIONS);

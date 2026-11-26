@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "14221952278",
+    "project_id": "decoded-shadow-391105",
+    "storage_bucket": "decoded-shadow-391105.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:14221952278:android:0959a786b81e77495c7c37",
+        "android_client_info": {
+          "package_name": "com.andrewadi24.telstrahackathon"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCC-6UnVV-qzSnqndtry5bgBGCtnkYjTRk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

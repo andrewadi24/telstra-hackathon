@@ -8,6 +8,9 @@ Thumbs.db
 .env
 *.env.local
 
+# Firebase private key: upload it to EAS, never commit it. google-services.json is fine to commit.
+*-firebase-adminsdk-*.json
+
 # Deploy SSH key (created by scripts/bootstrap-vps.sh)
 deploy_key
 deploy_key.pub

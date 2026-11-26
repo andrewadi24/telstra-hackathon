@@ -17,6 +17,8 @@ from .status import MINUTE, unreachable_since
 CHECK_EVERY_SECONDS = 15
 # Alert type -> how long the member must have been unreachable.
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
+# Alert type -> its Android notification channel. The app creates both (mobile/src/push.js).
+ALERT_CHANNELS = {"reminder": "check-in-reminders", "group": "group-alerts"}
 
 
 def check_trips(database, now):
@@ -28,9 +30,11 @@ def check_trips(database, now):
             members = q("""SELECT m.*, u.name FROM trip_members m
                            JOIN hike_users u ON u.phone = m.phone
                            WHERE m.group_id = ?""", (group["id"],)).fetchall()
+            # Only devices whose login is still valid get alerts.
             devices = q("""SELECT t.token, t.phone FROM hike_push_tokens t
                            JOIN trip_members m ON m.phone = t.phone
-                           WHERE m.group_id = ?""", (group["id"],)).fetchall()
+                           JOIN hike_sessions s ON s.token_hash = t.session
+                           WHERE m.group_id = ? AND s.expires_at > ?""", (group["id"], now)).fetchall()
             for member in members:
                 for alert_type in due_alerts(q, group, member, now):
                     sent.append((group["id"], member["phone"], alert_type))
@@ -68,7 +72,8 @@ def push_messages(group, member, alert_type, devices):
         recipients = [d for d in devices if d["phone"] != member["phone"]]
     data = {"groupId": group["id"], "phone": member["phone"], "type": alert_type}
     return [
-        {"to": d["token"], "title": title, "body": body, "data": data, "sound": "default", "priority": "high"}
+        {"to": d["token"], "title": title, "body": body, "data": data, "sound": "default", "priority": "high",
+         "channelId": ALERT_CHANNELS[alert_type]}
         for d in recipients
     ]
 
