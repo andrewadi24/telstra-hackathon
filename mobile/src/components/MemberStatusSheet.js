@@ -240,33 +240,23 @@ export function MemberStatusSheet({
           </View>
 
           <View style={styles.metaCard}>
-            <Pressable
-              onPress={handleOpenGoogleMaps}
-              disabled={!locationCoords}
-              accessibilityRole={locationCoords ? 'link' : 'text'}
-              accessibilityLabel={
-                locationCoords
-                  ? `Open last location ${locationLabel} in Google Maps`
-                  : `Last location ${locationLabel}`
-              }
-              style={({ pressed }) => [
-                styles.metaRow,
-                locationCoords && pressed && styles.pressed,
-              ]}
-            >
+            <View style={styles.metaRow}>
               <Text style={styles.metaLabel}>Last location</Text>
-              <View style={styles.metaLinkRow}>
-                <Text
-                  style={[styles.metaValue, locationCoords && styles.metaLinkValue]}
-                  numberOfLines={1}
-                >
-                  {locationLabel}
-                </Text>
-                {locationCoords ? (
-                  <MaterialIcons name="open-in-new" size={15} color={colors.primary} />
-                ) : null}
-              </View>
-            </Pressable>
+              <Text style={[styles.metaValue, styles.metaLocationValue]} numberOfLines={1}>
+                {locationLabel}
+              </Text>
+            </View>
+            {locationCoords ? (
+              <Pressable
+                onPress={handleOpenGoogleMaps}
+                accessibilityRole="button"
+                accessibilityLabel="Open last location in Google Maps"
+                style={({ pressed }) => [styles.mapsButton, pressed && styles.pressed]}
+              >
+                <MaterialIcons name="open-in-new" size={16} color={colors.textPrimary} />
+                <Text style={styles.mapsButtonText}>Open in Google Maps</Text>
+              </Pressable>
+            ) : null}
             <View style={styles.metaDivider} />
             <View style={styles.metaRow}>
               <Text style={styles.metaLabel}>Check-in status</Text>
@@ -394,6 +384,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     paddingVertical: 12,
   },
   metaDivider: {
@@ -409,15 +400,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  metaLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+  metaLocationValue: {
     flexShrink: 1,
   },
-  metaLinkValue: {
-    color: colors.primary,
-    textDecorationLine: 'underline',
+  mapsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.navPill,
+    borderRadius: 12,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+  },
+  mapsButtonText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '600',
   },
   actions: {
     gap: 10,
