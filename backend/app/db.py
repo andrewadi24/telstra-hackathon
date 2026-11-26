@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS trip_members (         -- one row per person per trip
     latitude           REAL,                      -- last known position
     longitude          REAL,
     location_at        INTEGER,                   -- when that position was recorded
+    location_accuracy  REAL,                      -- its radius of uncertainty in metres, or NULL
     lost_connection_at INTEGER,                   -- set by Telstra's webhook, cleared by a check-in
     PRIMARY KEY (group_id, phone)
 );
@@ -66,7 +67,8 @@ CREATE TABLE IF NOT EXISTS trip_alerts (          -- pushes already sent, so non
 
 # Columns added after the first version of the schema, for databases created before them.
 ADDED_COLUMNS = {"trip_members": {"signal_source": "TEXT", "telephony": "TEXT",
-                                  "charging": "INTEGER", "low_power_mode": "INTEGER"}}
+                                  "charging": "INTEGER", "low_power_mode": "INTEGER",
+                                  "location_accuracy": "REAL"}}
 
 # Tables from the earlier design. Their data cannot be read by this version.
 OLD_TABLES = ("hike_groups", "hike_group_memberships", "hike_deleted_groups", "hike_push_sent")

@@ -87,6 +87,24 @@ def test_a_new_problem_after_a_check_in_alerts_again(client, trip, clock, check,
     assert check() == [(trip.id, trip.sam, "reminder")]
 
 
+def test_late_check_ins_do_not_send_the_same_alerts_again(trip, clock, check, devices, expo):
+    started = clock.now
+    sam_goes_quiet(trip, clock, minutes=30)
+    check()
+    assert check() == []
+    assert len(expo) == 2  # The reminder and the group alert.
+
+    # Sam's queued check-ins arrive one by one, with the alert timer running in between.
+    for minute in (8, 12, 16):
+        trip.check_in(trip.sam_auth, observedAt=started + minute * 60_000, sentAt=clock.now)
+        assert check() == [], minute
+    assert len(expo) == 2
+
+    trip.check_in(trip.sam_auth)  # The current one: Sam is back,
+    sam_goes_quiet(trip, clock, minutes=6)
+    assert check() == [(trip.id, trip.sam, "reminder")]  # so a new silence alerts again.
+
+
 def test_low_battery_and_weak_signal_never_alert(trip, check, devices, expo):
     trip.check_in(trip.sam_auth, battery=3, signal="none")
     assert check() == []

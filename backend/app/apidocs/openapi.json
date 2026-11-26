@@ -1043,7 +1043,7 @@
             "description": "The group's `id`, from the group list or the reply to create or join."
           }
         ],
-        "description": "\"I'm here.\" The phone sends this at least every `checkInMinutes`. The server records the time itself. This is also the heartbeat. Every field is optional: battery, signal and telemetry are replaced by what is sent, and a check-in without a location keeps the last known one. A check-in clears `missed_check_in` and `lost_connection`. `app/groups.py` → `check_in`.",
+        "description": "\"I'm here.\" The phone sends this at least every `checkInMinutes`. This is also the heartbeat. Every field is optional. A phone with no connection queues its check-ins and sends them later, so a check-in is dated by when the phone took it (`observedAt` and `sentAt`), between the trip's start and now. Without them it is dated now. Battery, signal and telemetry are replaced by what is sent, unless the member already has a newer check-in. A check-in without a location keeps the last known one, and so does an older position. It clears `missed_check_in` only if it is recent enough, and `lost_connection` only if it was taken after Telstra's report. The reply's `checkedInAt` is the time the check-in was dated, and `nextCheckInDueAt` counts from the member's newest check-in. `app/groups.py` → `check_in`.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1723,7 +1723,8 @@
           "location": {
             "latitude": -33.7155,
             "longitude": 150.3139,
-            "at": 1795512300000
+            "at": 1795512300000,
+            "accuracy": 12
           },
           "signal": "weak",
           "telemetry": {
@@ -1774,7 +1775,7 @@
           "lastCheckInAt": {
             "type": "integer",
             "nullable": true,
-            "description": "Unix ms. Starting the trip counts as a check-in."
+            "description": "Unix ms: when the phone took its newest check-in. Starting the trip counts as a check-in."
           },
           "battery": {
             "type": "integer",
@@ -1796,7 +1797,12 @@
               },
               "at": {
                 "type": "integer",
-                "description": "When this position was recorded. It can be older than `lastCheckInAt`."
+                "description": "When the phone got this position. It can be older than `lastCheckInAt`."
+              },
+              "accuracy": {
+                "type": "number",
+                "nullable": true,
+                "description": "Radius of uncertainty in metres."
               }
             }
           },
@@ -1881,7 +1887,8 @@
               "location": {
                 "latitude": -33.7155,
                 "longitude": 150.3139,
-                "at": 1795512300000
+                "at": 1795512300000,
+                "accuracy": 12
               }
             },
             {
@@ -1894,7 +1901,8 @@
               "location": {
                 "latitude": -33.7125,
                 "longitude": 150.3119,
-                "at": 1795512840000
+                "at": 1795512840000,
+                "accuracy": 12
               }
             }
           ]
@@ -1903,6 +1911,16 @@
       "CheckIn": {
         "type": "object",
         "properties": {
+          "observedAt": {
+            "type": "integer",
+            "example": 1795512300000,
+            "description": "When the phone took this check-in, Unix ms on the phone's clock. A bad value is ignored."
+          },
+          "sentAt": {
+            "type": "integer",
+            "example": 1795512305000,
+            "description": "The phone's clock at the moment of sending. `sentAt - observedAt` is the check-in's age, so a wrong phone clock does not matter. Without it `observedAt` is used as it is."
+          },
           "battery": {
             "type": "number",
             "minimum": 0,
@@ -1931,6 +1949,16 @@
               "longitude": {
                 "type": "number",
                 "example": 150.3119
+              },
+              "observedAt": {
+                "type": "integer",
+                "example": 1795512290000,
+                "description": "When the phone got this position, on the phone's clock. Without it the position is dated as the check-in."
+              },
+              "accuracy": {
+                "type": "number",
+                "example": 12,
+                "description": "Radius of uncertainty in metres."
               }
             }
           },

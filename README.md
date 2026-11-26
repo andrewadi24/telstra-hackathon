@@ -41,6 +41,11 @@ Each member is `ok` or has a `warning` with a list of issues:
 | `low_battery` | The last reported battery was 15% or less | No |
 | `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
 
+A phone with no connection queues its check-ins and sends them later, so each one is dated by
+when the phone took it, not by when it arrived. The phone sends `observedAt` and `sentAt`, both on
+its own clock, so a wrong phone clock does not matter. A late check-in never replaces newer
+readings. The position has its own fix time and accuracy.
+
 Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
 and `lowPowerMode`. A member's signal is `good`, `fair`, `weak`, `none` (shown as "No Signal") or
 `unavailable` (the default when nothing usable has been reported). When the radio is in service,

@@ -7,7 +7,8 @@ the issue lost_connection or missed_check_in:
   2. 2 minutes later -> "group": a push to everyone else in the group
 
 Each alert is recorded in trip_alerts, so it is sent once. A check-in ends the
-problem, and a later problem starts again from step 1.
+problem, and a later problem starts again from step 1. A late check-in that leaves
+the member unreachable continues the same problem (carry_over).
 """
 import threading
 
@@ -58,6 +59,16 @@ def due_alerts(q, group, member, now):
         if recorded.rowcount == 1:  # 0 means it was already sent for this problem.
             due.append(alert_type)
     return due
+
+
+def carry_over(q, group_id, phone, old_since, new_since):
+    """The member is still unreachable, only since a later moment: it is the same problem.
+
+    This happens when check-ins that were queued on the phone arrive late. Moving the records of the
+    alerts already sent stops each late check-in from sending them all again.
+    """
+    q("UPDATE OR IGNORE trip_alerts SET problem_since=? WHERE group_id=? AND phone=? AND problem_since=?",
+      (new_since, group_id, phone, old_since))
 
 
 def push_messages(group, member, alert_type, devices):

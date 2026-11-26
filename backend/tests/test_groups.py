@@ -110,7 +110,7 @@ def test_trip_screen_shape(trip, clock):
                 "lastCheckInAt": clock.now,
                 "battery": 80,
                 "signal": "good",
-                "location": {"latitude": -33.7125, "longitude": 150.3119, "at": clock.now},
+                "location": {"latitude": -33.7125, "longitude": 150.3119, "at": clock.now, "accuracy": None},
                 "telemetry": {**NO_TELEMETRY, "signalSource": "phone"},
             },
         ],
@@ -150,7 +150,7 @@ def test_a_check_in_without_location_keeps_the_last_known_one(trip, clock):
     sam = trip.member(trip.sam)
     assert sam["lastCheckInAt"] == clock.now
     assert sam["battery"] == 48
-    assert sam["location"] == {**here, "at": recorded}
+    assert sam["location"] == {**here, "at": recorded, "accuracy": None}
 
 
 def test_check_in_rejects_bad_values(trip):
@@ -170,6 +170,99 @@ def test_no_check_in_before_the_start_or_after_the_end(client, group):
     client.post(f"{group.url}/start", headers=group.andrew_auth)
     client.post(f"{group.url}/end", headers=group.andrew_auth)
     assert group.check_in(group.sam_auth).status_code == 409
+
+
+# Late check-ins: queued on the phone while it had no connection
+
+HERE = {"latitude": -33.7, "longitude": 150.3}
+THERE = {"latitude": -33.8, "longitude": 150.4}
+
+
+def test_a_late_check_in_is_dated_when_the_phone_took_it(trip, clock):
+    clock.forward(minutes=20)
+    taken = clock.now - 8 * MINUTE
+    reply = trip.check_in(trip.sam_auth, observedAt=taken, sentAt=clock.now)
+
+    assert reply.json == {"checkedInAt": taken, "checkInMinutes": 5, "nextCheckInDueAt": taken + 5 * MINUTE}
+    sam = trip.member(trip.sam)
+    assert (sam["lastCheckInAt"], sam["issues"]) == (taken, ["missed_check_in"])
+
+
+def test_a_wrong_phone_clock_does_not_matter(trip, clock):
+    clock.forward(minutes=20)
+    for error in (-60 * MINUTE, 60 * MINUTE):  # The phone is an hour slow, then an hour fast.
+        phone_now = clock.now + error
+        trip.check_in(trip.sam_auth, observedAt=phone_now - MINUTE, sentAt=phone_now,
+                      location={**HERE, "observedAt": phone_now - 2 * MINUTE})
+        sam = trip.member(trip.sam)
+        assert sam["lastCheckInAt"] == clock.now - MINUTE
+        assert sam["location"]["at"] == clock.now - 2 * MINUTE
+        clock.forward(minutes=3)
+
+
+def test_without_sent_at_the_phones_time_is_used_as_it_is(trip, clock):
+    clock.forward(minutes=20)
+    trip.check_in(trip.sam_auth, observedAt=clock.now - MINUTE)
+    assert trip.member(trip.sam)["lastCheckInAt"] == clock.now - MINUTE
+
+
+def test_a_check_in_is_dated_between_the_trip_start_and_now(trip, clock):
+    started = clock.now
+    clock.forward(minutes=20)
+    trip.check_in(trip.sam_auth, observedAt=started - 60 * MINUTE, sentAt=clock.now)
+    assert trip.member(trip.sam)["lastCheckInAt"] == started
+    trip.check_in(trip.sam_auth, observedAt=clock.now + 60 * MINUTE)
+    assert trip.member(trip.sam)["lastCheckInAt"] == clock.now
+
+
+def test_a_bad_time_or_accuracy_is_ignored_and_never_refuses_the_check_in(trip, clock):
+    for bad in ("yesterday", -1, True, [], 10 ** 30):
+        clock.forward(minutes=1)
+        reply = trip.check_in(trip.sam_auth, observedAt=bad, sentAt=bad,
+                              location={**HERE, "observedAt": bad, "accuracy": bad})
+        assert reply.status_code == 200, bad
+        sam = trip.member(trip.sam)
+        assert sam["lastCheckInAt"] == clock.now
+        assert sam["location"] == {**HERE, "at": clock.now, "accuracy": None}
+
+
+def test_an_older_check_in_does_not_replace_newer_readings(trip, clock):
+    clock.forward(minutes=10)
+    trip.check_in(trip.sam_auth, battery=40, signal="good", location={**HERE, "accuracy": 12.5})
+    newest = clock.now
+    clock.forward(minutes=1)
+    trip.check_in(trip.sam_auth, battery=90, signal="weak", location=THERE,
+                  observedAt=newest - 5 * MINUTE, sentAt=clock.now)
+
+    sam = trip.member(trip.sam)
+    assert (sam["lastCheckInAt"], sam["battery"], sam["signal"]) == (newest, 40, "good")
+    assert sam["location"] == {**HERE, "at": newest, "accuracy": 12.5}
+
+
+def test_a_position_keeps_its_own_fix_time_and_an_older_one_is_not_used(trip, clock):
+    clock.forward(minutes=10)
+    fixed = clock.now - MINUTE
+    trip.check_in(trip.sam_auth, observedAt=clock.now, sentAt=clock.now,
+                  location={**HERE, "observedAt": fixed, "accuracy": 8})
+    assert trip.member(trip.sam)["location"] == {**HERE, "at": fixed, "accuracy": 8}
+
+    clock.forward(minutes=1)
+    trip.check_in(trip.sam_auth, observedAt=clock.now, sentAt=clock.now,
+                  location={**THERE, "observedAt": fixed - MINUTE, "accuracy": 3})
+    sam = trip.member(trip.sam)
+    assert sam["lastCheckInAt"] == clock.now
+    assert sam["location"] == {**HERE, "at": fixed, "accuracy": 8}
+
+
+def test_only_a_check_in_taken_after_the_loss_clears_lost_connection(client, trip, clock):
+    clock.forward(minutes=2)
+    client.post(f"{WEBHOOK}?group={trip.id}", json={"phone": trip.sam})
+    lost = clock.now
+    clock.forward(seconds=30)
+    trip.check_in(trip.sam_auth, observedAt=lost - MINUTE, sentAt=clock.now)
+    assert trip.member(trip.sam)["issues"] == ["lost_connection"]
+    trip.check_in(trip.sam_auth, observedAt=lost + 10_000, sentAt=clock.now)
+    assert trip.member(trip.sam)["issues"] == []
 
 
 # Issues
@@ -382,4 +475,4 @@ def test_an_old_database_gains_the_telemetry_columns(tmp_path):
     database = Database(path)
     with database.transaction() as q:
         columns = {row["name"] for row in q("PRAGMA table_info(trip_members)").fetchall()}
-    assert {"signal_source", "telephony", "charging", "low_power_mode"} <= columns
+    assert {"signal_source", "telephony", "charging", "low_power_mode", "location_accuracy"} <= columns

@@ -10,9 +10,10 @@ import uuid
 from flask import Blueprint, g, jsonify
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
+from .alerts import carry_over
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
-from .status import MINUTE, UNAVAILABLE, signal_tier, status_and_issues, trip_state
+from .status import MINUTE, UNAVAILABLE, signal_tier, status_and_issues, trip_state, unreachable_since
 
 groups = Blueprint("groups", __name__)
 
@@ -57,6 +58,24 @@ def in_range(value, low, high):
     return type(value) in (int, float) and math.isfinite(value) and low <= value <= high
 
 
+def clean_time(value):
+    """A time on the phone's clock in Unix ms, or None if it is missing or malformed."""
+    return round(value) if in_range(value, 0, 10 ** 14) else None
+
+
+def server_time(phone_time, sent_at, now):
+    """When something the phone recorded happened, on the server's clock. Never later than `now`.
+
+    A phone's clock can be wrong. `sent_at` is that same clock read at the moment of sending, so
+    sent_at - phone_time is how old the record is, however wrong the clock. Without sent_at the
+    phone's time is taken as it is. Without a time at all (older builds) it is taken to be now.
+    """
+    if phone_time is None:
+        return now
+    age = (now if sent_at is None else sent_at) - phone_time
+    return now - max(0, age)
+
+
 def clean_telephony(value):
     """The phone's raw radio reading, or None if it is missing or malformed.
 
@@ -96,7 +115,7 @@ def member_json(group, member, now):
     location = None
     if member["latitude"] is not None:
         location = {"latitude": member["latitude"], "longitude": member["longitude"],
-                    "at": member["location_at"]}
+                    "at": member["location_at"], "accuracy": member["location_accuracy"]}
     telemetry = {"telephony": json.loads(member["telephony"]) if member["telephony"] else None,
                  "charging": flag_json(member["charging"]),
                  "lowPowerMode": flag_json(member["low_power_mode"]),
@@ -234,8 +253,14 @@ def check_in(group_id):
     the telephony reading when it is usable, and from the `signal` the phone sent otherwise
     (rules in status.signal_tier). A bad telephony or flag value is stored as null, not refused.
 
-    Battery, signal and telemetry are replaced by what is sent. A check-in without a
-    location keeps the last known one.
+    A phone without a connection queues its check-ins and sends them later, so each one is dated by
+    when the phone took it (`observedAt` and `sentAt`, see server_time), between the trip's start
+    and now. The position has its own time (`location.observedAt`) and `location.accuracy`. A bad
+    time or accuracy is ignored, not refused.
+
+    Battery, signal and telemetry are replaced by what is sent, unless the member already has a
+    newer check-in. A check-in without a location keeps the last known one, and so does an older
+    position. Only a check-in taken after Telstra's report clears lost_connection.
     """
     data = json_body()
     battery, signal, location = data.get("battery"), data.get("signal"), data.get("location")
@@ -252,23 +277,41 @@ def check_in(group_id):
 
     telephony = clean_telephony(data.get("telephony"))
     tier, source = signal_tier(telephony, signal)
+    sent_at = clean_time(data.get("sentAt"))
 
     now = now_ms()
     with db().transaction() as q:
         group = get_group(q, group_id)
-        require_member(q, group, g.phone)
+        member = require_member(q, group, g.phone)
         if trip_state(group) != "in_progress":
             raise Conflict("The trip is not in progress.")
-        q("""UPDATE trip_members SET last_check_in_at=?, lost_connection_at=NULL, battery=?, signal=?,
-             signal_source=?, telephony=?, charging=?, low_power_mode=? WHERE group_id=? AND phone=?""",
-          (now, None if battery is None else round(battery), tier, source,
-           json.dumps(telephony) if telephony else None,
-           clean_flag(data.get("charging")), clean_flag(data.get("lowPowerMode")), group_id, g.phone))
+        observed = max(group["started_at"], server_time(clean_time(data.get("observedAt")), sent_at, now))
+        was_unreachable_since = unreachable_since(group, member, now)
+
+        if observed >= member["last_check_in_at"]:
+            q("""UPDATE trip_members SET last_check_in_at=?, battery=?, signal=?, signal_source=?,
+                 telephony=?, charging=?, low_power_mode=? WHERE group_id=? AND phone=?""",
+              (observed, None if battery is None else round(battery), tier, source,
+               json.dumps(telephony) if telephony else None,
+               clean_flag(data.get("charging")), clean_flag(data.get("lowPowerMode")), group_id, g.phone))
+        q("""UPDATE trip_members SET lost_connection_at=NULL
+             WHERE group_id=? AND phone=? AND lost_connection_at<?""", (group_id, g.phone, observed))
         if location:
-            q("UPDATE trip_members SET latitude=?, longitude=?, location_at=? WHERE group_id=? AND phone=?",
-              (location["latitude"], location["longitude"], now, group_id, g.phone))
+            # A position cannot be newer than the check-in that carries it.
+            fixed_at = min(observed, server_time(clean_time(location.get("observedAt")), sent_at, now))
+            accuracy = location.get("accuracy")
+            q("""UPDATE trip_members SET latitude=?, longitude=?, location_at=?, location_accuracy=?
+                 WHERE group_id=? AND phone=? AND (location_at IS NULL OR location_at<=?)""",
+              (location["latitude"], location["longitude"], fixed_at,
+               accuracy if in_range(accuracy, 0, 10 ** 7) else None, group_id, g.phone, fixed_at))
+
+        member = get_member(q, group_id, g.phone)
+        still_since = unreachable_since(group, member, now)
+        if was_unreachable_since is not None and still_since is not None:
+            carry_over(q, group_id, g.phone, was_unreachable_since, still_since)
     minutes = group["check_in_minutes"]
-    return jsonify(checkedInAt=now, checkInMinutes=minutes, nextCheckInDueAt=now + minutes * MINUTE)
+    return jsonify(checkedInAt=observed, checkInMinutes=minutes,
+                   nextCheckInDueAt=member["last_check_in_at"] + minutes * MINUTE)
 
 
 @groups.post("/groups/<group_id>/leave")
