@@ -154,9 +154,9 @@ export function TripCard({ groupName, joinCode, state, leaderName, onStartTrip, 
               setEndError('');
               setConfirmEnd(true);
             }}
-            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+            style={({ pressed }) => [styles.actionBtn, styles.endTripBtn, pressed && styles.pressed]}
           >
-            <Text style={styles.actionBtnText}>End trip</Text>
+            <Text style={[styles.actionBtnText, styles.endTripBtnText]}>End trip</Text>
           </Pressable>
         )
       ) : null}
@@ -207,6 +207,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   actionBtnText: { color: colors.textPrimary, fontSize: 14, fontWeight: '600' },
+  endTripBtn: { backgroundColor: colors.dangerBgTransparent },
+  endTripBtnText: { color: colors.danger },
   confirmation: { gap: 12 },
   confirmActions: { flexDirection: 'row', gap: 10 },
   cancelBtn: {

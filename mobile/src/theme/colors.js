@@ -14,6 +14,7 @@ export const colors = {
   borderSubtle: '#2C332E',
 
   dangerBg: '#9E0B22',
+  dangerBgTransparent: 'rgba(158, 11, 34, 0.3)',
   okBadgeBg: '#0B5D36',
   warnBadgeBg: '#5C3D00',
   fairBadgeBg: '#3A403C',
