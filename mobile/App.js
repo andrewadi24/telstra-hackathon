@@ -58,7 +58,7 @@ function MainApp({ profile }) {
   const setup = useBackgroundSetup();
   const [showSetup, setShowSetup] = useState(false);
   const setupOpen = showSetup && Boolean(setup.items);
-  const [activeTab, setActiveTab] = useState('groups');
+  const [activeTab, setActiveTab] = useState('maps');
   const [showMembers, setShowMembers] = useState(true);
   const [showGroupSettings, setShowGroupSettings] = useState(false);
   const insets = useSafeAreaInsets();
