@@ -5,8 +5,10 @@ import { ensureLocationPermission, hasLocationPermission } from '../locationPerm
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Keyboard,
   KeyboardAvoidingView,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -67,6 +69,88 @@ export function MapsScreen() {
   const [showSignalLayer, setShowSignalLayer] = useState(true);
   const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
+
+  // The search panel's position: 0 is full screen, 1 is down at the resting panel.
+  const searchSheetPosition = useRef(new Animated.Value(0)).current;
+  const [openedByDrag, setOpenedByDrag] = useState(false);
+  const rootHeightRef = useRef(0);
+  const restingHeightRef = useRef(0);
+  const dragStartRef = useRef(0);
+  // How far the top of the panel moves between those two positions.
+  const searchSheetTravel = () => Math.max(0, rootHeightRef.current - restingHeightRef.current);
+
+  const expandSearch = useCallback(() => {
+    Animated.spring(searchSheetPosition, {
+      toValue: 0,
+      bounciness: 0,
+      useNativeDriver: false, // Layout properties cannot use the native driver.
+    }).start();
+  }, [searchSheetPosition]);
+
+  // Slides the panel down, then swaps in the resting view.
+  const collapseSearch = useCallback(() => {
+    Keyboard.dismiss();
+    Animated.timing(searchSheetPosition, {
+      toValue: 1,
+      duration: 200,
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      if (finished) setActiveField(null); // Not finished means a new drag caught the panel.
+    });
+  }, [searchSheetPosition]);
+
+  const searchSheetPan = useRef(null);
+  if (!searchSheetPan.current) {
+    const positionAfter = (dy) => {
+      const travel = searchSheetTravel();
+      if (!travel) return dragStartRef.current;
+      return Math.min(1, Math.max(0, dragStartRef.current + dy / travel));
+    };
+    const settle = (_, gesture) => {
+      // A flick decides by direction, a slow drag by how far down the panel is.
+      const flicked = Math.abs(gesture.vy) > 0.5;
+      if (flicked ? gesture.vy > 0 : positionAfter(gesture.dy) > 0.3) collapseSearch();
+      else expandSearch();
+    };
+    searchSheetPan.current = PanResponder.create({
+      // Only claim vertical drags, so taps still reach the inputs and buttons.
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        searchSheetPosition.stopAnimation((value) => {
+          dragStartRef.current = value;
+        });
+      },
+      onPanResponderMove: (_, gesture) => {
+        searchSheetPosition.setValue(positionAfter(gesture.dy));
+      },
+      onPanResponderRelease: settle,
+      onPanResponderTerminate: settle,
+    });
+  }
+
+  // Dragging up on the resting panel opens the search. The ref keeps the responder, which is
+  // created once, calling the latest function.
+  const openSearchRef = useRef(null);
+  const restingSheetPan = useRef(null);
+  if (!restingSheetPan.current) {
+    restingSheetPan.current = PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
+        gesture.dy < -6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy < -30 || gesture.vy < -0.5) openSearchRef.current();
+      },
+    });
+  }
+
+  // The next search starts full screen again.
+  useEffect(() => {
+    if (activeField) return;
+    searchSheetPosition.setValue(0);
+    setOpenedByDrag(false);
+  }, [activeField, searchSheetPosition]);
 
   const cameraCounter = useRef(0);
   const [cameraRequest, setCameraRequest] = useState(null);
@@ -292,6 +376,15 @@ export function MapsScreen() {
     requestCamera,
   ]);
 
+  // Opens the search full screen without the keyboard. Tapping a field brings that up.
+  function openSearchFullScreen() {
+    setOpenedByDrag(true);
+    searchSheetPosition.setValue(1); // Start at the resting height so the panel slides up.
+    setActiveField(startPoint ? 'dest' : 'start');
+    expandSearch();
+  }
+  openSearchRef.current = openSearchFullScreen;
+
   function applyPoint(field, point) {
     if (field === 'start') {
       setStartPoint(point);
@@ -439,7 +532,12 @@ export function MapsScreen() {
   }, [routeData]);
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      onLayout={(event) => {
+        rootHeightRef.current = event.nativeEvent.layout.height;
+      }}
+    >
       <View style={styles.mapStage}>
         <MapLibreView
           initialCenter={anchorCenter}
@@ -558,84 +656,129 @@ export function MapsScreen() {
         </Pressable>
       </View>
 
-      <View style={[styles.bottomSheet, activeField && styles.bottomSheetSearching]}>
-        {!activeField ? <View style={styles.sheetHandle} /> : null}
+      <Animated.View
+        {...(activeField ? {} : restingSheetPan.current.panHandlers)}
+        onLayout={(event) => {
+          if (!activeField) restingHeightRef.current = event.nativeEvent.layout.height;
+        }}
+        style={[
+          styles.bottomSheet,
+          activeField && styles.bottomSheetSearching,
+          activeField && {
+            top: searchSheetPosition.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, searchSheetTravel()],
+              extrapolate: 'clamp',
+            }),
+            borderTopLeftRadius: searchSheetPosition.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, 24],
+              extrapolate: 'clamp',
+            }),
+            borderTopRightRadius: searchSheetPosition.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, 24],
+              extrapolate: 'clamp',
+            }),
+          },
+        ]}
+      >
+        {!activeField ? (
+          <Pressable
+            onPress={openSearchFullScreen}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel="Expand search to full screen"
+          >
+            <View style={styles.sheetHandle} />
+          </Pressable>
+        ) : null}
 
         {activeField ? (
           <>
-            <View style={styles.routeInputsCard}>
-              <View style={styles.inputsColumn}>
-                <View style={styles.inputRow}>
-                  <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
-                  <TextInput
-                    value={startQuery}
-                    onChangeText={(text) => {
-                      setStartQuery(text);
-                      setActiveField('start');
-                    }}
-                    onFocus={() => setActiveField('start')}
-                    placeholder="Starting point"
-                    placeholderTextColor={colors.textSecondary}
-                    style={styles.input}
-                    accessibilityLabel="Starting point"
-                    returnKeyType="search"
-                    autoFocus={activeField === 'start'}
-                  />
-                  {startQuery ? (
-                    <Pressable
-                      onPress={() => {
-                        setStartPoint(null);
-                        setStartQuery('');
+            <View {...searchSheetPan.current.panHandlers}>
+              <Pressable
+                onPress={collapseSearch}
+                accessibilityRole="button"
+                accessibilityLabel="Close search"
+                style={styles.dragHandleArea}
+              >
+                <View style={styles.sheetHandle} />
+              </Pressable>
+              <View style={styles.routeInputsCard}>
+                <View style={styles.inputsColumn}>
+                  <View style={styles.inputRow}>
+                    <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+                    <TextInput
+                      value={startQuery}
+                      onChangeText={(text) => {
+                        setStartQuery(text);
                         setActiveField('start');
                       }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear starting point"
-                      style={styles.inlineIconBtn}
-                    >
-                      <MaterialIcons name="close" size={18} color={colors.textSecondary} />
-                    </Pressable>
-                  ) : null}
+                      onFocus={() => setActiveField('start')}
+                      placeholder="Starting point"
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.input}
+                      accessibilityLabel="Starting point"
+                      returnKeyType="search"
+                      autoFocus={!openedByDrag && activeField === 'start'}
+                    />
+                    {startQuery ? (
+                      <Pressable
+                        onPress={() => {
+                          setStartPoint(null);
+                          setStartQuery('');
+                          setActiveField('start');
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear starting point"
+                        style={styles.inlineIconBtn}
+                      >
+                        <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.inputDivider} />
+
+                  <View style={styles.inputRow}>
+                    <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+                    <TextInput
+                      value={destQuery}
+                      onChangeText={(text) => {
+                        setDestQuery(text);
+                        setActiveField('dest');
+                      }}
+                      onFocus={() => setActiveField('dest')}
+                      placeholder="Destination"
+                      placeholderTextColor={colors.textSecondary}
+                      style={styles.input}
+                      accessibilityLabel="Destination"
+                      returnKeyType="search"
+                      autoFocus={!openedByDrag && activeField === 'dest'}
+                    />
+                    {destQuery ? (
+                      <Pressable
+                        onPress={handleClearRoute}
+                        accessibilityRole="button"
+                        accessibilityLabel="Clear destination"
+                        style={styles.inlineIconBtn}
+                      >
+                        <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
 
-                <View style={styles.inputDivider} />
-
-                <View style={styles.inputRow}>
-                  <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
-                  <TextInput
-                    value={destQuery}
-                    onChangeText={(text) => {
-                      setDestQuery(text);
-                      setActiveField('dest');
-                    }}
-                    onFocus={() => setActiveField('dest')}
-                    placeholder="Destination"
-                    placeholderTextColor={colors.textSecondary}
-                    style={styles.input}
-                    accessibilityLabel="Destination"
-                    returnKeyType="search"
-                    autoFocus={activeField === 'dest'}
-                  />
-                  {destQuery ? (
-                    <Pressable
-                      onPress={handleClearRoute}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear destination"
-                      style={styles.inlineIconBtn}
-                    >
-                      <MaterialIcons name="close" size={18} color={colors.textSecondary} />
-                    </Pressable>
-                  ) : null}
-                </View>
+                <Pressable
+                  onPress={handleSwapPoints}
+                  accessibilityRole="button"
+                  accessibilityLabel="Swap starting point and destination"
+                  style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
+                >
+                  <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
+                </Pressable>
               </View>
-
-              <Pressable
-                onPress={handleSwapPoints}
-                accessibilityRole="button"
-                accessibilityLabel="Swap starting point and destination"
-                style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
-              >
-                <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
-              </Pressable>
             </View>
 
             <View style={styles.suggestionsWrap}>
@@ -868,7 +1011,7 @@ export function MapsScreen() {
             ) : null}
           </View>
         ) : null}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -1026,15 +1169,17 @@ const styles = StyleSheet.create({
   },
   bottomSheetSearching: {
     position: 'absolute',
-    top: 0,
     left: 0,
     right: 0,
     bottom: 0,
     marginTop: 0,
     zIndex: 40,
-    borderTopLeftRadius: 0,
-    borderTopRightRadius: 0,
-    paddingTop: 12,
+    paddingTop: 0,
+    overflow: 'hidden',
+  },
+  dragHandleArea: {
+    height: 28,
+    justifyContent: 'center',
   },
   sheetHandle: {
     width: 38,
