@@ -585,7 +585,7 @@
                 "example": {
                   "id": "0c6d4960a0d94fc89739bde19012d196",
                   "name": "Blue Mountains",
-                  "joinCode": "9E314DA1",
+                  "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "not_started",
                   "checkInMinutes": 5
@@ -642,7 +642,7 @@
                 "properties": {
                   "joinCode": {
                     "type": "string",
-                    "example": "9E314DA1"
+                    "example": "9E314D"
                   }
                 }
               }
@@ -960,7 +960,7 @@
                 "example": {
                   "id": "0c6d4960a0d94fc89739bde19012d196",
                   "name": "Blue Mountains",
-                  "joinCode": "9E314DA1",
+                  "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "ended",
                   "checkInMinutes": 5
@@ -1184,7 +1184,7 @@
                 "example": {
                   "id": "0c6d4960a0d94fc89739bde19012d196",
                   "name": "Blue Mountains",
-                  "joinCode": "9E314DA1",
+                  "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "in_progress",
                   "checkInMinutes": 10
@@ -1661,7 +1661,7 @@
         "example": {
           "id": "0c6d4960a0d94fc89739bde19012d196",
           "name": "Blue Mountains",
-          "joinCode": "9E314DA1",
+          "joinCode": "9E314D",
           "leaderPhone": "+61412345678",
           "state": "in_progress",
           "checkInMinutes": 5
@@ -1675,7 +1675,7 @@
           },
           "joinCode": {
             "type": "string",
-            "description": "8 characters. Share it so others can join."
+            "description": "6 characters. Share it so others can join."
           },
           "leaderPhone": {
             "$ref": "#/components/schemas/Phone"
@@ -1851,7 +1851,7 @@
         "example": {
           "id": "0c6d4960a0d94fc89739bde19012d196",
           "name": "Blue Mountains",
-          "joinCode": "9E314DA1",
+          "joinCode": "9E314D",
           "leaderPhone": "+61412345678",
           "state": "in_progress",
           "checkInMinutes": 5,

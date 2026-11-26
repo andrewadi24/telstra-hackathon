@@ -92,8 +92,8 @@ export function GroupListScreen({ groups, onOpenGroup, onCreate, onJoin, profile
               <TextInput accessibilityLabel="Group name" value={groupName} onChangeText={setGroupName} maxLength={80}
                 placeholder="Group name" placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
             ) : (
-              <TextInput accessibilityLabel="Group code" value={code} onChangeText={setCode} maxLength={8}
-                autoCapitalize="characters" autoCorrect={false} placeholder="8-character code"
+              <TextInput accessibilityLabel="Group code" value={code} onChangeText={setCode} maxLength={6}
+                autoCapitalize="characters" autoCorrect={false} placeholder="6-character code"
                 placeholderTextColor={colors.textSecondary} style={styles.input} editable={!saving} />
             )}
             {error ? <Text style={styles.error}>{error}</Text> : null}

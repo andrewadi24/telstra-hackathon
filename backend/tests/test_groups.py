@@ -32,7 +32,7 @@ def test_create_group(client, register):
         "state": "not_started",
         "checkInMinutes": 5,
     }
-    assert len(created.json["joinCode"]) == 8
+    assert len(created.json["joinCode"]) == 6
 
 
 def test_a_group_needs_a_name(client, register):
@@ -54,7 +54,7 @@ def test_join_with_the_code(client, group, register):
 
 def test_join_with_a_wrong_code(client, group, register):
     _, priya_auth = register("0400 000 003", "Priya Nair")
-    wrong = client.post("/api/groups/join", json={"joinCode": "00000000"}, headers=priya_auth)
+    wrong = client.post("/api/groups/join", json={"joinCode": "ZZZZZZ"}, headers=priya_auth)
     assert wrong.status_code == 404
 
 

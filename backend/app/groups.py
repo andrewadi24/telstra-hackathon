@@ -108,7 +108,7 @@ def member_json(group, member, now):
 
 def new_join_code(q):
     while True:
-        code = secrets.token_hex(4).upper()
+        code = secrets.token_hex(3).upper()
         if not q("SELECT 1 FROM trip_groups WHERE join_code=?", (code,)).fetchone():
             return code
 
