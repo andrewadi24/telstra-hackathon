@@ -79,6 +79,18 @@ function MainApp({ profile }) {
     setSessions(previous => ({ ...previous, [id]: value }));
   }, []);
 
+  // When the last missing setting is turned on, close the setup screen and say so. Opening the app with
+  // everything already on says nothing.
+  const wasMissingSetup = useRef(false);
+  useEffect(() => {
+    if (!setup.items) return; // Not read yet.
+    if (wasMissingSetup.current && !setup.missing) {
+      setShowSetup(false);
+      setNotice('All permissions are on');
+    }
+    wasMissingSetup.current = setup.missing > 0;
+  }, [setup.items, setup.missing]);
+
   // The saved profile can be out of date, for example an emergency contact added on another phone.
   useEffect(() => {
     let stopped = false;
@@ -287,10 +299,10 @@ function MainApp({ profile }) {
             onLogout={logOut}
             onAddEmergencyContact={profile.emergencyContactPhone ? undefined : () => setShowContact(true)}
             setupMissing={setup.missing}
-            onOpenSetup={setup.items ? () => setShowSetup(true) : undefined}
+            onOpenSetup={() => setShowSetup(true)}
           />
         )}
-        {notice ? <FadingNotice message={notice} onDone={clearNotice} /> : null}
+        {notice ? <FadingNotice key={notice} message={notice} onDone={clearNotice} /> : null}
       </View>
       <BottomNavBar
         items={NAV_ITEMS}

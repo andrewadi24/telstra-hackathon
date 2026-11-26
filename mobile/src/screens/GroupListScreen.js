@@ -110,23 +110,17 @@ export function GroupListScreen({
             />
           </Pressable>
         ) : null}
-        {onOpenSetup ? (
+        {setupMissing ? (
           <Pressable
             accessibilityRole="button"
             onPress={onOpenSetup}
             style={({ pressed }) => [styles.row, pressed && styles.pressed]}
           >
-            <MaterialIcons
-              name={setupMissing ? "warning" : "check-circle"}
-              size={22}
-              color={setupMissing ? colors.warn : colors.ok}
-            />
+            <MaterialIcons name="warning" size={22} color={colors.warn} />
             <View style={styles.info}>
               <Text style={styles.name}>Permissions Setup</Text>
               <Text style={styles.detail}>
-                {setupMissing
-                  ? `${setupMissing} ${setupMissing === 1 ? "setting" : "settings"} to turn on`
-                  : "All set"}
+                {`${setupMissing} ${setupMissing === 1 ? "setting" : "settings"} to turn on`}
               </Text>
             </View>
             <MaterialIcons
