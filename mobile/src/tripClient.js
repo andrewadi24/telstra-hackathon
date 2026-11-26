@@ -66,7 +66,8 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
   const id = heartbeatAt == null
     ? `${observedAt}-${Math.random().toString(36).slice(2)}`
     : `${heartbeatAt}-heartbeat`;
-  // id, observedAt and heartbeatAt are bookkeeping for this phone's queue. The server does not read them.
+  // id and heartbeatAt are bookkeeping for this phone's queue. observedAt is also sent, so the server
+  // dates the check-in by when it was taken and not by when it arrives.
   const sample = {
     id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
@@ -120,8 +121,11 @@ async function sendPending(context) {
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
-    const { signal, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
-    const body = { signal: serverSignal(signal), location, battery, charging, lowPowerMode, telephony };
+    const { observedAt, signal, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
+    // sentAt is this phone's clock now. The server takes sentAt - observedAt as the sample's age, so a
+    // wrong phone clock does not matter.
+    const body = { observedAt, sentAt: Date.now(), signal: serverSignal(signal), location, battery,
+      charging, lowPowerMode, telephony };
     try {
       await api(`/groups/${context.groupId}/check-in`, body, 'POST');
     } catch (error) {

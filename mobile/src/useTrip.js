@@ -109,7 +109,8 @@ export function useTrip(groupId, memberId) {
     }
   }, [groupId, refresh]);
 
-  const checkIn = useCallback(async (heartbeatAt, observedAt = Date.now() + schedule.current.offset) => {
+  const checkIn = useCallback(async heartbeatAt => {
+    const observedAt = Date.now(); // The same clock as sentAt and the position's time.
     if (!mounted.current) return;
     // The background service takes over every check-in while it runs, so there is only one sender. It
     // keeps its own timing: only a manual check-in (no slot) has to be passed on.
@@ -118,8 +119,7 @@ export function useTrip(groupId, memberId) {
     try {
       const fix = location.current;
       const fresh = fix && Date.now() - fix.observedAt < 2 * MINUTE;
-      const position = fresh ? { ...fix, observedAt: fix.observedAt + schedule.current.offset } : null;
-      await queueCheckIn(position, observedAt, heartbeatAt, context, () => mounted.current);
+      await queueCheckIn(fresh ? fix : null, observedAt, heartbeatAt, context, () => mounted.current);
     } catch {
       if (mounted.current) setError('Unable to save the check-in on this phone.');
       return;
@@ -162,9 +162,9 @@ export function useTrip(groupId, memberId) {
     startWatching.current = () => watchLocation().catch(() => {}); // Check-ins also work without a fix.
     startWatching.current();
     const foreground = () => AppState.currentState === 'active';
-    timer.current = startHeartbeatClock((slot, now) => {
+    timer.current = startHeartbeatClock(slot => {
       refresh();
-      if (running.current) checkIn(slot, now);
+      if (running.current) checkIn(slot);
     }, foreground);
     if (schedule.current !== defaultClock) timer.current.sync(schedule.current);
     AsyncStorage.getItem(clockKey).then(raw => {
