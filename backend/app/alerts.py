@@ -12,13 +12,19 @@ the member unreachable continues the same problem (carry_over).
 
 push.py delivers the messages and retries the ones that fail, for as long as the
 problem they report is still there (still_wanted).
+
+A server that was down could not receive check-ins, so on starting it gives the
+members affected a little longer before counting them as missed (excuse_downtime).
 """
 import threading
 
 from . import push
-from .status import MINUTE, trip_state, unreachable_since
+from .status import MINUTE, check_in_deadline, trip_state, unreachable_since
 
 CHECK_EVERY_SECONDS = 15
+# Time after the server starts for phones to send what they queued. The Android app retries every 30 s.
+STARTUP_GRACE = 2 * MINUTE
+LAST_RUN = "alerts_last_run"  # server_state key: when check_trips last ran, so the server was up.
 # Alert type -> how long the member must have been unreachable.
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
 # Alert type -> its Android notification channel. The app creates both (mobile/src/push.js).
@@ -29,8 +35,9 @@ def check_trips(database, now):
     """Raise the alerts that are due and deliver pushes. Returns the new ones as (group id, member phone, type)."""
     raised = []
     with database.transaction() as q:
-        groups = q("SELECT * FROM trip_groups WHERE started_at IS NOT NULL AND ended_at IS NULL").fetchall()
-        for group in groups:
+        q("""INSERT INTO server_state (key, value) VALUES (?,?)
+             ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (LAST_RUN, now))
+        for group in running_trips(q):
             members = q("""SELECT m.*, u.name FROM trip_members m
                            JOIN hike_users u ON u.phone = m.phone
                            WHERE m.group_id = ?""", (group["id"],)).fetchall()
@@ -49,6 +56,35 @@ def check_trips(database, now):
     push.deliver(database, now, still_wanted)
     push.check_receipts(database, now)
     return raised
+
+
+def excuse_downtime(database, now):
+    """Called when the server starts: nobody is blamed for check-ins it could not receive.
+
+    A member whose check-in fell due while the server was down, or falls due in the first
+    STARTUP_GRACE after this start, gets until the end of that grace. Someone already overdue when
+    the server was last up is still alerted at once, and so is a report from Telstra. A silence is
+    excused only once, so repeated restarts cannot hold its alert back for ever. A check-in that is
+    on time ends the excuse (groups.check_in). Returns how many members were excused.
+    """
+    quiet_until = now + STARTUP_GRACE
+    excused = 0
+    with database.transaction() as q:
+        last_run = q("SELECT value FROM server_state WHERE key=?", (LAST_RUN,)).fetchone()
+        down_from = last_run["value"] if last_run else now
+        for group in running_trips(q):
+            members = q("SELECT * FROM trip_members WHERE group_id=? AND excused_until IS NULL",
+                        (group["id"],)).fetchall()
+            for member in members:
+                if down_from <= check_in_deadline(group, member) < quiet_until:
+                    q("UPDATE trip_members SET excused_until=? WHERE group_id=? AND phone=?",
+                      (quiet_until, group["id"], member["phone"]))
+                    excused += 1
+    return excused
+
+
+def running_trips(q):
+    return q("SELECT * FROM trip_groups WHERE started_at IS NOT NULL AND ended_at IS NULL").fetchall()
 
 
 def due_alerts(q, group, member, since, now):
@@ -124,6 +160,9 @@ def push_messages(group, member, alert_type, devices):
 def start_timer(app):
     """Run check_trips in the background for as long as the server is up."""
     database, clock = app.extensions["db"], app.config["CLOCK"]
+    excused = excuse_downtime(database, clock())  # Before the first request and the first check.
+    if excused:
+        app.logger.warning("Giving %d members longer to check in after a restart", excused)
 
     def loop():
         pause = threading.Event()

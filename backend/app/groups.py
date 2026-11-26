@@ -13,7 +13,8 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 from .alerts import carry_over
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
-from .status import MINUTE, UNAVAILABLE, signal_tier, status_and_issues, trip_state, unreachable_since
+from .status import (MINUTE, UNAVAILABLE, check_in_due, signal_tier, status_and_issues, trip_state,
+                     unreachable_since)
 
 groups = Blueprint("groups", __name__)
 
@@ -307,6 +308,9 @@ def check_in(group_id):
                accuracy if in_range(accuracy, 0, 10 ** 7) else None, group_id, g.phone, fixed_at))
 
         member = get_member(q, group_id, g.phone)
+        if now <= check_in_due(group, member):  # On time again, so any excuse for downtime is over.
+            q("UPDATE trip_members SET excused_until=NULL WHERE group_id=? AND phone=?", (group_id, g.phone))
+            member = get_member(q, group_id, g.phone)
         still_since = unreachable_since(group, member, now)
         if was_unreachable_since is not None and still_since is not None:
             carry_over(q, group_id, g.phone, was_unreachable_since, still_since)

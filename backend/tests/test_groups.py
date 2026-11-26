@@ -475,4 +475,5 @@ def test_an_old_database_gains_the_telemetry_columns(tmp_path):
     database = Database(path)
     with database.transaction() as q:
         columns = {row["name"] for row in q("PRAGMA table_info(trip_members)").fetchall()}
-    assert {"signal_source", "telephony", "charging", "low_power_mode", "location_accuracy"} <= columns
+    assert {"signal_source", "telephony", "charging", "low_power_mode", "location_accuracy",
+            "excused_until"} <= columns

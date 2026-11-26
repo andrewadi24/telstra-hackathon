@@ -10,7 +10,8 @@ def group(**changes):
 
 
 def member(**changes):
-    return {"last_check_in_at": START, "battery": 80, "signal": "good", "lost_connection_at": None, **changes}
+    return {"last_check_in_at": START, "battery": 80, "signal": "good", "lost_connection_at": None,
+            "excused_until": None, **changes}
 
 
 def test_trip_state():
@@ -28,6 +29,14 @@ def test_missed_check_in_starts_30_seconds_after_the_interval():
     assert find_issues(group(), member(), deadline) == []
     assert find_issues(group(), member(), deadline + 1) == ["missed_check_in"]
     assert find_issues(group(check_in_minutes=10), member(), deadline + 1) == []
+
+
+def test_an_excuse_moves_the_deadline_later_and_never_earlier():
+    excused = member(excused_until=START + 20 * MINUTE)
+    assert find_issues(group(), excused, START + 20 * MINUTE) == []
+    assert find_issues(group(), excused, START + 20 * MINUTE + 1) == ["missed_check_in"]
+    on_time_anyway = member(excused_until=START + MINUTE)
+    assert find_issues(group(), on_time_anyway, START + 5 * MINUTE) == []
 
 
 def test_lost_connection_lasts_until_the_next_check_in():

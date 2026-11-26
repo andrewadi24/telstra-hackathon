@@ -51,6 +51,10 @@ growing pauses, for up to 6 hours, and only while the problem it reports is stil
 pushes are kept in the database, so they survive a restart. Expo's receipts are checked 15
 minutes after sending.
 
+A server that was down could not receive check-ins. When it starts, a member whose check-in fell
+due while it was down, or falls due in its first 2 minutes, has until the end of those 2 minutes
+before counting as missed. Someone already overdue before the outage is still alerted at once.
+
 Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
 and `lowPowerMode`. A member's signal is `good`, `fair`, `weak`, `none` (shown as "No Signal") or
 `unavailable` (the default when nothing usable has been reported). When the radio is in service,

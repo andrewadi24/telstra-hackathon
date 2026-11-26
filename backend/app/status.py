@@ -74,9 +74,18 @@ def signal_tier(telephony, reported):
     return UNAVAILABLE, None
 
 
-def check_in_deadline(group, member):
-    """When the member's next check-in becomes late."""
+def check_in_due(group, member):
+    """The end of the member's own time to check in: the interval and the grace after the last one."""
     return member["last_check_in_at"] + group["check_in_minutes"] * MINUTE + GRACE
+
+
+def check_in_deadline(group, member):
+    """When the member's next check-in becomes late.
+
+    Later than check_in_due if that time fell while the server was down or just starting
+    (excused_until, set by alerts.excuse_downtime).
+    """
+    return max(check_in_due(group, member), member["excused_until"] or 0)
 
 
 def lost_connection(member):
