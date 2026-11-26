@@ -16,6 +16,7 @@ import {
   ScreenHeader,
   SignalBarsIcon,
   StatusSummaryCard,
+  TripCard,
 } from '../components';
 import { colors } from '../theme/colors';
 
@@ -76,6 +77,9 @@ export function GroupDetailScreen({
   groupName = 'Group Name',
   groupId,
   state,
+  joinCode,
+  onStartTrip,
+  onEndTrip,
   heartbeat,
   members = [],
   loading = false,
@@ -167,6 +171,16 @@ export function GroupDetailScreen({
                 <Text style={styles.tripDetail}>Tap to turn on the phone settings they need.</Text>
               </Pressable>
             )}
+            {state ? (
+              <TripCard
+                groupName={groupName}
+                joinCode={joinCode}
+                state={state}
+                leaderName={members.find((member) => member.isLeader)?.name}
+                onStartTrip={onStartTrip}
+                onEndTrip={onEndTrip}
+              />
+            ) : null}
             <Text style={styles.sectionLabel}>Status</Text>
             <View style={styles.summaryRow}>
               <StatusSummaryCard

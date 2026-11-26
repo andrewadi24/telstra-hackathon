@@ -16,4 +16,5 @@ export { MemberStatusSheet } from './MemberStatusSheet';
 export { ScreenHeader } from './ScreenHeader';
 export { StatusBadge } from './StatusBadge';
 export { StatusSummaryCard } from './StatusSummaryCard';
+export { TripCard } from './TripCard';
 

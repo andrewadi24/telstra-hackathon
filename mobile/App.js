@@ -224,7 +224,6 @@ function MainApp({ profile }) {
             {...(trip || { members: [] })}
             groupName={trip?.groupName || selectedGroupInfo.groupName}
             groupId={selectedGroupInfo.id}
-            joinCode={trip?.joinCode ?? selectedGroupInfo.joinCode}
             onBack={() => setShowGroupSettings(false)}
             onDeleteGroup={selectedGroupInfo.leaderPhone === memberId
               ? async () => {
