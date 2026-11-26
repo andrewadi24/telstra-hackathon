@@ -31,6 +31,7 @@ def test_create_group(client, register):
         "leaderPhone": andrew,
         "state": "not_started",
         "checkInMinutes": 5,
+        "startedAt": None,
     }
     assert len(created.json["joinCode"]) == 6
 
@@ -88,6 +89,7 @@ def test_trip_screen_shape(trip, clock):
         "leaderPhone": trip.andrew,
         "state": "in_progress",
         "checkInMinutes": 5,
+        "startedAt": clock.now - MINUTE,
         "members": [
             {
                 "phone": trip.andrew,
@@ -113,6 +115,14 @@ def test_trip_screen_shape(trip, clock):
             },
         ],
     }
+
+
+def test_starting_again_keeps_the_first_start_time(group, clock):
+    started = clock.now
+    first = group.client.post(f"{group.url}/start", headers=group.andrew_auth)
+    clock.forward(minutes=10)
+    again = group.client.post(f"{group.url}/start", headers=group.andrew_auth)
+    assert first.json["startedAt"] == again.json["startedAt"] == group.screen()["startedAt"] == started
 
 
 def test_a_new_profile_name_shows_in_the_group(client, trip):

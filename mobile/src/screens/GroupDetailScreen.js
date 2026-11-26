@@ -77,6 +77,7 @@ export function GroupDetailScreen({
   groupName = 'Group Name',
   groupId,
   state,
+  startedAt,
   joinCode,
   onStartTrip,
   onEndTrip,
@@ -176,6 +177,7 @@ export function GroupDetailScreen({
                 groupName={groupName}
                 joinCode={joinCode}
                 state={state}
+                startedAt={startedAt}
                 leaderName={members.find((member) => member.isLeader)?.name}
                 onStartTrip={onStartTrip}
                 onEndTrip={onEndTrip}

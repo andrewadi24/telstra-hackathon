@@ -50,7 +50,7 @@ def require_leader(group, phone, action):
 def group_json(group):
     return {"id": group["id"], "name": group["name"], "joinCode": group["join_code"],
             "leaderPhone": group["leader_phone"], "state": trip_state(group),
-            "checkInMinutes": group["check_in_minutes"]}
+            "checkInMinutes": group["check_in_minutes"], "startedAt": group["started_at"]}
 
 
 def in_range(value, low, high):

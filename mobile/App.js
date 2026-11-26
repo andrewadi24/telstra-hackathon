@@ -36,7 +36,7 @@ const NAV_ITEMS = [
 function GroupSession({ groupId, memberId, onUpdate }) {
   const trip = useTrip(groupId, memberId);
   const signature = JSON.stringify({ groupName: trip.groupName, heartbeat: trip.heartbeat,
-    joinCode: trip.joinCode, state: trip.state, members: trip.members,
+    joinCode: trip.joinCode, state: trip.state, startedAt: trip.startedAt, members: trip.members,
     loading: trip.loading, error: trip.error });
   useEffect(() => {
     onUpdate(groupId, trip);

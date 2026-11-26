@@ -588,7 +588,8 @@
                   "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "not_started",
-                  "checkInMinutes": 5
+                  "checkInMinutes": 5,
+                  "startedAt": null
                 }
               }
             }
@@ -963,7 +964,8 @@
                   "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "ended",
-                  "checkInMinutes": 5
+                  "checkInMinutes": 5,
+                  "startedAt": 1795512000000
                 }
               }
             }
@@ -1187,7 +1189,8 @@
                   "joinCode": "9E314D",
                   "leaderPhone": "+61412345678",
                   "state": "in_progress",
-                  "checkInMinutes": 10
+                  "checkInMinutes": 10,
+                  "startedAt": 1795512000000
                 }
               }
             }
@@ -1664,7 +1667,8 @@
           "joinCode": "9E314D",
           "leaderPhone": "+61412345678",
           "state": "in_progress",
-          "checkInMinutes": 5
+          "checkInMinutes": 5,
+          "startedAt": 1795512000000
         },
         "properties": {
           "id": {
@@ -1693,6 +1697,12 @@
             "minimum": 1,
             "maximum": 1440,
             "description": "Everyone must check in at least this often."
+          },
+          "startedAt": {
+            "type": "integer",
+            "nullable": true,
+            "description": "When the leader started the trip, in Unix milliseconds. null before the start.",
+            "example": 1795512000000
           }
         }
       },
@@ -1855,6 +1865,7 @@
           "leaderPhone": "+61412345678",
           "state": "in_progress",
           "checkInMinutes": 5,
+          "startedAt": 1795512000000,
           "members": [
             {
               "phone": "+61498765432",

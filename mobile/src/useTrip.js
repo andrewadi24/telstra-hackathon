@@ -93,7 +93,8 @@ export function useTrip(groupId, memberId) {
     const result = await api(`/groups/${groupId}/start`, undefined, 'POST');
     if (mounted.current) {
       scheduleRevision.current += 1;
-      setGroup(previous => previous ? { ...previous, state: result.state } : previous);
+      setGroup(previous => previous
+        ? { ...previous, state: result.state, startedAt: result.startedAt } : previous);
       await refresh();
     }
   }, [groupId, refresh]);
@@ -228,7 +229,7 @@ export function useTrip(groupId, memberId) {
   return {
     // Slots sit at fixed multiples of the interval, the same ones the heartbeat clock fires on.
     heartbeat: intervalMs ? { intervalMs, nextAt: now - (now % intervalMs) + intervalMs } : undefined,
-    groupId, joinCode: group?.joinCode, state,
+    groupId, joinCode: group?.joinCode, state, startedAt: group?.startedAt,
     onStartTrip: groupId && state === 'not_started' && isLeader ? startTrip : undefined,
     onEndTrip: groupId && state === 'in_progress' && isLeader ? endTrip : undefined,
     onChangeInterval: isLeader && state !== 'ended' ? changeInterval : undefined,
