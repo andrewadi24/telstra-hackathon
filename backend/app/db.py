@@ -55,13 +55,27 @@ CREATE TABLE IF NOT EXISTS trip_members (         -- one row per person per trip
     lost_connection_at INTEGER,                   -- set by Telstra's webhook, cleared by a check-in
     PRIMARY KEY (group_id, phone)
 );
-CREATE TABLE IF NOT EXISTS trip_alerts (          -- pushes already sent, so none is sent twice
+CREATE TABLE IF NOT EXISTS trip_alerts (          -- alerts already raised, so none is raised twice
     group_id      TEXT NOT NULL,
     phone         TEXT NOT NULL,                  -- the member the alert is about
     type          TEXT NOT NULL,                  -- reminder or group
     problem_since INTEGER NOT NULL,               -- when that member became unreachable
     sent_at       INTEGER NOT NULL,
     PRIMARY KEY (group_id, phone, type, problem_since)
+);
+CREATE TABLE IF NOT EXISTS push_outbox (          -- alert pushes not yet confirmed (push.py)
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id        TEXT NOT NULL,                 -- these four name the alert, as in trip_alerts
+    phone           TEXT NOT NULL,
+    type            TEXT NOT NULL,
+    problem_since   INTEGER NOT NULL,
+    recipient       TEXT NOT NULL,                 -- who the push is for
+    token           TEXT NOT NULL,                 -- their device
+    message         TEXT NOT NULL,                 -- the Expo message as JSON
+    created_at      INTEGER NOT NULL,
+    next_attempt_at INTEGER NOT NULL,              -- when to send it, or to ask for its receipt
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    ticket_id       TEXT                           -- set once Expo has accepted it
 );
 """
 

@@ -135,6 +135,7 @@ def new_join_code(q):
 def remove_from_group(q, group_id, phone):
     q("DELETE FROM trip_members WHERE group_id=? AND phone=?", (group_id, phone))
     q("DELETE FROM trip_alerts WHERE group_id=? AND phone=?", (group_id, phone))
+    q("DELETE FROM push_outbox WHERE group_id=? AND (phone=? OR recipient=?)", (group_id, phone, phone))
 
 
 # ---------- My groups ----------
@@ -348,6 +349,7 @@ def delete_group(group_id):
         group = get_group(q, group_id)
         require_leader(group, g.phone, "delete the group")
         q("DELETE FROM trip_alerts WHERE group_id=?", (group_id,))
+        q("DELETE FROM push_outbox WHERE group_id=?", (group_id,))
         q("DELETE FROM trip_members WHERE group_id=?", (group_id,))
         q("DELETE FROM trip_groups WHERE id=?", (group_id,))
     return jsonify(id=group_id, deleted=True)

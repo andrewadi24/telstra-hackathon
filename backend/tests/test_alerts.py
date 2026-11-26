@@ -17,10 +17,57 @@ def expo(monkeypatch):
 
     def post(url, json, timeout):
         sent.extend(json)
-        return Mock(json=lambda: {"data": [{"status": "ok"} for _ in json]})
+        return answer([{"status": "ok"} for _ in json])
 
     monkeypatch.setattr("app.push.requests.post", post)
     return sent
+
+
+def answer(data, status=200):
+    """A reply from Expo."""
+    return Mock(status_code=status, text="", json=lambda: {"data": data})
+
+
+class FlakyExpo:
+    """Expo with a script: set `failure`, `ticket` or `receipts` to change how it answers."""
+
+    def __init__(self):
+        self.attempts, self.accepted, self.asked = [], [], []
+        self.failure = None  # An exception to raise, or an HTTP status to answer with.
+        self.ticket = None  # A ticket to give instead of "ok".
+        self.receipts = {}  # Receipt id -> receipt. A missing one is not ready.
+
+    def post(self, url, json, timeout):
+        if url.endswith("getReceipts"):
+            self.asked.append(json["ids"])
+            return answer({i: self.receipts[i] for i in json["ids"] if i in self.receipts})
+        self.attempts.append([m["to"] for m in json])
+        if isinstance(self.failure, Exception):
+            raise self.failure
+        if self.failure:
+            return answer(None, self.failure)
+        tickets = []
+        for message in json:
+            tickets.append(self.ticket or {"status": "ok", "id": f"ticket-{len(self.accepted) + 1}"})
+            if not self.ticket:
+                self.accepted.append(message)
+        return answer(tickets)
+
+
+@pytest.fixture
+def flaky(monkeypatch):
+    expo = FlakyExpo()
+    monkeypatch.setattr("app.push.requests.post", expo.post)
+    return expo
+
+
+@pytest.fixture
+def outbox(app):
+    """outbox() lists the pushes still waiting to be sent or confirmed."""
+    def rows():
+        with app.extensions["db"].transaction() as q:
+            return [dict(row) for row in q("SELECT * FROM push_outbox ORDER BY id").fetchall()]
+    return rows
 
 
 @pytest.fixture
@@ -135,7 +182,7 @@ def test_an_expired_login_gets_no_pushes(app, trip, clock, check, devices, expo)
 
 def test_a_refused_push_is_logged_without_the_token(trip, clock, check, devices, monkeypatch, caplog):
     ticket = {"status": "error", "message": f"{SAM_DEVICE} was refused", "details": {"error": "InvalidCredentials"}}
-    monkeypatch.setattr("app.push.requests.post", lambda url, json, timeout: Mock(json=lambda: {"data": [ticket]}))
+    monkeypatch.setattr("app.push.requests.post", lambda url, json, timeout: answer([ticket]))
     sam_goes_quiet(trip, clock, minutes=6)
     check()
     assert "InvalidCredentials" in caplog.text
@@ -154,7 +201,7 @@ def test_a_failure_to_reach_expo_is_logged(trip, clock, check, devices, monkeypa
 
 def test_devices_expo_no_longer_knows_are_forgotten(app, trip, clock, check, devices, monkeypatch):
     def post(url, json, timeout):
-        return Mock(json=lambda: {"data": [{"status": "error", "details": {"error": "DeviceNotRegistered"}}]})
+        return answer([{"status": "error", "details": {"error": "DeviceNotRegistered"}}])
 
     monkeypatch.setattr("app.push.requests.post", post)
     sam_goes_quiet(trip, clock, minutes=6)
@@ -162,3 +209,174 @@ def test_devices_expo_no_longer_knows_are_forgotten(app, trip, clock, check, dev
     with app.extensions["db"].transaction() as q:
         remaining = [row["phone"] for row in q("SELECT phone FROM hike_push_tokens").fetchall()]
     assert remaining == [trip.andrew]
+
+
+# Retries
+
+def test_a_push_that_fails_is_sent_again_until_it_gets_through(trip, clock, check, devices, flaky, outbox):
+    flaky.failure = requests.ConnectionError("no network")
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    check()  # Too soon for another attempt.
+    assert len(flaky.attempts) == 1
+
+    flaky.failure = None
+    clock.forward(seconds=15)
+    assert check() == []  # No new alert: the same one, delivered this time.
+    assert [(m["to"], m["title"]) for m in flaky.accepted] == [(SAM_DEVICE, "Please check in")]
+    clock.forward(seconds=30)
+    check()
+    assert len(flaky.accepted) == 1
+
+
+def test_the_pause_between_attempts_doubles_up_to_five_minutes(client, trip, clock, check, flaky):
+    client.post("/api/me/push-token", headers=trip.sam_auth, json={"token": SAM_DEVICE})
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    for pause in (15, 30, 60, 120, 240, 300, 300):
+        before = len(flaky.attempts)
+        clock.forward(seconds=pause - 1)
+        trip.check_in(trip.andrew_auth)  # Only Sam is quiet, so only Sam's reminder is being sent.
+        check()
+        assert len(flaky.attempts) == before, pause
+        clock.forward(seconds=1)
+        check()
+        assert len(flaky.attempts) == before + 1, pause
+
+
+@pytest.mark.parametrize("failure", [429, 500, requests.Timeout("slow")])
+def test_failures_that_can_pass_are_retried(trip, clock, check, devices, flaky, outbox, failure):
+    flaky.failure = failure
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    assert len(outbox()) == 1
+
+
+def test_a_refused_request_is_not_retried(trip, clock, check, devices, flaky, outbox, caplog):
+    flaky.failure = 400
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    assert outbox() == []
+    assert "Dropped: HTTP 400" in caplog.text
+
+
+def test_a_rate_limited_message_is_retried(trip, clock, check, devices, flaky):
+    flaky.ticket = {"status": "error", "details": {"error": "MessageRateExceeded"}}
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    flaky.ticket = None
+    clock.forward(seconds=15)
+    check()
+    assert [m["to"] for m in flaky.accepted] == [SAM_DEVICE]
+
+
+@pytest.mark.parametrize("change", ["checks in", "trip ends", "logs out", "is removed"])
+def test_a_retry_is_dropped_once_it_no_longer_applies(client, trip, clock, check, devices, flaky, outbox,
+                                                      change):
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    if change == "checks in":
+        trip.check_in(trip.sam_auth)
+    elif change == "trip ends":
+        client.post(f"{trip.url}/end", headers=trip.andrew_auth)
+    elif change == "logs out":
+        client.post("/api/auth/logout", headers=trip.sam_auth)
+    else:
+        client.delete(f"{trip.url}/members/{trip.sam}", headers=trip.andrew_auth)
+    flaky.failure = None
+    clock.forward(seconds=15)
+    check()
+    assert flaky.accepted == []
+    assert outbox() == []
+
+
+def test_a_late_check_in_keeps_the_retry_waiting(trip, clock, check, devices, flaky):
+    started = clock.now
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=20)
+    check()
+    trip.check_in(trip.sam_auth, observedAt=started + 8 * 60_000, sentAt=clock.now)
+    flaky.failure = None
+    clock.forward(seconds=15)
+    check()
+    assert sorted(m["to"] for m in flaky.accepted) == [ANDREW_DEVICE, SAM_DEVICE]
+
+
+def test_retrying_stops_after_six_hours(trip, clock, check, devices, flaky, outbox, caplog):
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    sam_goes_quiet(trip, clock, minutes=6 * 60 + 1)
+    check()
+    assert not [row for row in outbox() if row["type"] == "reminder"]
+    assert "Gave up on a reminder push" in caplog.text
+
+
+def test_deleting_the_group_clears_its_waiting_pushes(client, trip, clock, check, devices, flaky, outbox):
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    client.delete(trip.url, headers=trip.andrew_auth)
+    assert outbox() == []
+
+
+# Receipts
+
+@pytest.fixture
+def accepted(trip, clock, check, devices, flaky):
+    """Sam's reminder, accepted by Expo as ticket-1."""
+    sam_goes_quiet(trip, clock, minutes=6)
+    check()
+    assert len(flaky.accepted) == 1
+
+
+def wait_for_receipts(trip, clock, check):
+    """15 minutes pass. Sam stays quiet, so only count what happens to ticket-1."""
+    sam_goes_quiet(trip, clock, minutes=15)
+    check()
+
+
+def test_the_receipt_is_asked_for_after_15_minutes(trip, clock, check, accepted, flaky, outbox):
+    sam_goes_quiet(trip, clock, minutes=14)
+    check()
+    assert not any("ticket-1" in ids for ids in flaky.asked)
+    flaky.receipts["ticket-1"] = {"status": "ok"}
+    sam_goes_quiet(trip, clock, minutes=1)
+    check()
+    assert any("ticket-1" in ids for ids in flaky.asked)
+    assert "ticket-1" not in [row["ticket_id"] for row in outbox()]
+
+
+def test_a_receipt_that_is_not_ready_is_asked_for_again_for_a_day(trip, clock, check, accepted, flaky, outbox):
+    wait_for_receipts(trip, clock, check)
+    wait_for_receipts(trip, clock, check)
+    assert sum("ticket-1" in ids for ids in flaky.asked) == 2
+    sam_goes_quiet(trip, clock, minutes=24 * 60)
+    check()
+    assert "ticket-1" not in [row["ticket_id"] for row in outbox()]
+
+
+def test_a_receipt_for_an_unknown_device_forgets_it(app, trip, clock, check, accepted, flaky):
+    flaky.receipts["ticket-1"] = {"status": "error", "details": {"error": "DeviceNotRegistered"}}
+    wait_for_receipts(trip, clock, check)
+    with app.extensions["db"].transaction() as q:
+        assert [r["token"] for r in q("SELECT token FROM hike_push_tokens").fetchall()] == [ANDREW_DEVICE]
+
+
+def test_a_bad_credentials_receipt_is_logged(trip, clock, check, accepted, flaky, caplog):
+    flaky.receipts["ticket-1"] = {"status": "error", "message": f"{SAM_DEVICE} failed",
+                                  "details": {"error": "InvalidCredentials"}}
+    wait_for_receipts(trip, clock, check)
+    assert "InvalidCredentials" in caplog.text
+    assert SAM_DEVICE not in caplog.text
+
+
+def test_a_rate_limited_receipt_sends_the_message_again(trip, clock, check, accepted, flaky):
+    flaky.receipts["ticket-1"] = {"status": "error", "details": {"error": "MessageRateExceeded"}}
+    wait_for_receipts(trip, clock, check)
+    sam_goes_quiet(trip, clock, minutes=1)
+    check()
+    reminders = [m for m in flaky.accepted if m["title"] == "Please check in"]
+    assert len(reminders) == 2

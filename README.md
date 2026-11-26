@@ -46,6 +46,11 @@ when the phone took it, not by when it arrived. The phone sends `observedAt` and
 its own clock, so a wrong phone clock does not matter. A late check-in never replaces newer
 readings. The position has its own fix time and accuracy.
 
+A push alert that Expo cannot take (no connection, rate limit or server error) is sent again with
+growing pauses, for up to 6 hours, and only while the problem it reports is still there. Waiting
+pushes are kept in the database, so they survive a restart. Expo's receipts are checked 15
+minutes after sending.
+
 Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
 and `lowPowerMode`. A member's signal is `good`, `fair`, `weak`, `none` (shown as "No Signal") or
 `unavailable` (the default when nothing usable has been reported). When the radio is in service,
@@ -75,9 +80,9 @@ Where things are in `backend/app/`:
 |---|---|
 | `status.py` | The status rules above. The whole rule book. |
 | `groups.py` | Group and trip routes, including check-in |
-| `alerts.py` | The 15-second timer that sends push alerts |
+| `alerts.py` | The 15-second timer that decides which push alerts are due |
 | `authentication.py` | Register, login, logout, profile |
-| `push.py` | Push-token routes and sending through Expo |
+| `push.py` | Push-token routes, and delivery through Expo with retries and receipts |
 | `telstra.py` | The Telstra loss-of-connectivity webhook |
 | `db.py` | The SQLite tables |
 
