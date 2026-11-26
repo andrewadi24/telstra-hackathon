@@ -130,27 +130,6 @@ export function GroupListScreen({
             />
           </Pressable>
         ) : null}
-        {groups.map((group) => (
-          <Pressable
-            key={group.id}
-            accessibilityRole="button"
-            onPress={() => onOpenGroup(group.id)}
-            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-          >
-            <GroupsIcon color={colors.primary} />
-            <View style={styles.info}>
-              <Text style={styles.name}>{group.name}</Text>
-              <Text style={styles.detail}>
-                {TRIP_STATE_TEXT[group.state] ?? "Waiting to start"}
-              </Text>
-            </View>
-            <MaterialIcons
-              name="chevron-right"
-              size={24}
-              color={colors.textSecondary}
-            />
-          </Pressable>
-        ))}
         {!form ? (
           <View style={styles.buttons}>
             <Pressable
@@ -224,6 +203,27 @@ export function GroupListScreen({
             </View>
           </View>
         )}
+        {groups.map((group) => (
+          <Pressable
+            key={group.id}
+            accessibilityRole="button"
+            onPress={() => onOpenGroup(group.id)}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <GroupsIcon color={colors.primary} />
+            <View style={styles.info}>
+              <Text style={styles.name}>{group.name}</Text>
+              <Text style={styles.detail}>
+                {TRIP_STATE_TEXT[group.state] ?? "Waiting to start"}
+              </Text>
+            </View>
+            <MaterialIcons
+              name="chevron-right"
+              size={24}
+              color={colors.textSecondary}
+            />
+          </Pressable>
+        ))}
       </ScrollView>
     </View>
   );
