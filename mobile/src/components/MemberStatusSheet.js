@@ -1,6 +1,8 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
+  Linking,
   Modal,
   PanResponder,
   Platform,
@@ -49,13 +51,20 @@ const STATUS_DESCRIPTIONS = {
   },
 };
 
-function getLocationLabel(member) {
+function getLocationCoords(member) {
   const loc = member?.telemetry?.location;
   const lat = typeof member?.lat === 'number' ? member.lat : loc?.latitude;
   const lng = typeof member?.lng === 'number' ? member.lng : loc?.longitude;
-
   if (typeof lat === 'number' && typeof lng === 'number') {
-    const coords = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+    return { lat, lng };
+  }
+  return null;
+}
+
+function getLocationLabel(member) {
+  const coordsObj = getLocationCoords(member);
+  if (coordsObj) {
+    const coords = `${coordsObj.lat.toFixed(4)}, ${coordsObj.lng.toFixed(4)}`;
     return member.location ? `${member.location} (${coords})` : coords;
   }
   if (member?.location) return member.location;
@@ -157,7 +166,14 @@ export function MemberStatusSheet({
   if (!member) return null;
 
   const statusInfo = STATUS_DESCRIPTIONS[member.badgeVariant] ?? STATUS_DESCRIPTIONS.good;
+  const locationCoords = getLocationCoords(member);
   const locationLabel = getLocationLabel(member);
+
+  const handleOpenGoogleMaps = () => {
+    if (!locationCoords) return;
+    const url = `https://www.google.com/maps/search/?api=1&query=${locationCoords.lat},${locationCoords.lng}`;
+    Linking.openURL(url).catch(() => {});
+  };
 
   const handlePing = () => {
     setPingSent(true);
@@ -224,10 +240,33 @@ export function MemberStatusSheet({
           </View>
 
           <View style={styles.metaCard}>
-            <View style={styles.metaRow}>
+            <Pressable
+              onPress={handleOpenGoogleMaps}
+              disabled={!locationCoords}
+              accessibilityRole={locationCoords ? 'link' : 'text'}
+              accessibilityLabel={
+                locationCoords
+                  ? `Open last location ${locationLabel} in Google Maps`
+                  : `Last location ${locationLabel}`
+              }
+              style={({ pressed }) => [
+                styles.metaRow,
+                locationCoords && pressed && styles.pressed,
+              ]}
+            >
               <Text style={styles.metaLabel}>Last location</Text>
-              <Text style={styles.metaValue}>{locationLabel}</Text>
-            </View>
+              <View style={styles.metaLinkRow}>
+                <Text
+                  style={[styles.metaValue, locationCoords && styles.metaLinkValue]}
+                  numberOfLines={1}
+                >
+                  {locationLabel}
+                </Text>
+                {locationCoords ? (
+                  <MaterialIcons name="open-in-new" size={15} color={colors.primary} />
+                ) : null}
+              </View>
+            </Pressable>
             <View style={styles.metaDivider} />
             <View style={styles.metaRow}>
               <Text style={styles.metaLabel}>Check-in status</Text>
@@ -369,6 +408,16 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     fontSize: 13,
     fontWeight: '600',
+  },
+  metaLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+  },
+  metaLinkValue: {
+    color: colors.primary,
+    textDecorationLine: 'underline',
   },
   actions: {
     gap: 10,

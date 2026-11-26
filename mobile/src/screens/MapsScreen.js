@@ -439,10 +439,7 @@ export function MapsScreen() {
   }, [routeData]);
 
   return (
-    <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.root}>
       <View style={styles.mapStage}>
         <MapLibreView
           initialCenter={anchorCenter}
@@ -561,180 +558,257 @@ export function MapsScreen() {
         </Pressable>
       </View>
 
-      <View style={styles.bottomSheet}>
-        <View style={styles.sheetHandle} />
+      <View style={[styles.bottomSheet, activeField && styles.bottomSheetSearching]}>
+        {!activeField ? <View style={styles.sheetHandle} /> : null}
 
         {activeField ? (
-          <View style={styles.suggestionsWrap}>
-            <View style={styles.quickActionRow}>
+          <>
+            <View style={styles.routeInputsCard}>
+              <View style={styles.inputsColumn}>
+                <View style={styles.inputRow}>
+                  <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+                  <TextInput
+                    value={startQuery}
+                    onChangeText={(text) => {
+                      setStartQuery(text);
+                      setActiveField('start');
+                    }}
+                    onFocus={() => setActiveField('start')}
+                    placeholder="Starting point"
+                    placeholderTextColor={colors.textSecondary}
+                    style={styles.input}
+                    accessibilityLabel="Starting point"
+                    returnKeyType="search"
+                    autoFocus={activeField === 'start'}
+                  />
+                  {startQuery ? (
+                    <Pressable
+                      onPress={() => {
+                        setStartPoint(null);
+                        setStartQuery('');
+                        setActiveField('start');
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear starting point"
+                      style={styles.inlineIconBtn}
+                    >
+                      <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={styles.inputDivider} />
+
+                <View style={styles.inputRow}>
+                  <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+                  <TextInput
+                    value={destQuery}
+                    onChangeText={(text) => {
+                      setDestQuery(text);
+                      setActiveField('dest');
+                    }}
+                    onFocus={() => setActiveField('dest')}
+                    placeholder="Destination"
+                    placeholderTextColor={colors.textSecondary}
+                    style={styles.input}
+                    accessibilityLabel="Destination"
+                    returnKeyType="search"
+                    autoFocus={activeField === 'dest'}
+                  />
+                  {destQuery ? (
+                    <Pressable
+                      onPress={handleClearRoute}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear destination"
+                      style={styles.inlineIconBtn}
+                    >
+                      <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
               <Pressable
-                onPress={() => handleUseCurrentLocation(activeField)}
+                onPress={handleSwapPoints}
                 accessibilityRole="button"
-                style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
+                accessibilityLabel="Swap starting point and destination"
+                style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
               >
-                <MaterialIcons name="my-location" size={16} color={colors.primary} />
-                <Text style={styles.quickChipText}>Use my GPS</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setPickMode(activeField);
-                  setActiveField(null);
-                  Keyboard.dismiss();
-                }}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
-              >
-                <MaterialIcons name="place" size={16} color={colors.primary} />
-                <Text style={styles.quickChipText}>Pick on map</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setActiveField(null);
-                  Keyboard.dismiss();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Close search"
-                style={styles.dismissSearchBtn}
-              >
-                <MaterialIcons name="expand-more" size={22} color={colors.textSecondary} />
+                <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
               </Pressable>
             </View>
 
-            {searching ? (
-              <View style={styles.searchStatusRow}>
-                <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={styles.searchStatusText}>Searching places...</Text>
-              </View>
-            ) : null}
-
-            {searchError ? <Text style={styles.searchErrorText}>{searchError}</Text> : null}
-
-            <ScrollView style={styles.suggestionsList} keyboardShouldPersistTaps="handled">
-              {searchResults.map((place) => (
+            <View style={styles.suggestionsWrap}>
+              <View style={styles.quickActionRow}>
                 <Pressable
-                  key={place.id}
-                  onPress={() =>
-                    applyPoint(activeField, {
-                      latitude: place.latitude,
-                      longitude: place.longitude,
-                      label: place.label,
-                    })
-                  }
+                  onPress={() => handleUseCurrentLocation(activeField)}
                   accessibilityRole="button"
-                  style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
                 >
-                  <MaterialIcons name="location-on" size={19} color={colors.textSecondary} />
-                  <View style={styles.suggestionTextCol}>
-                    <Text style={styles.suggestionTitle} numberOfLines={1}>
-                      {place.label}
-                    </Text>
-                    {place.detail ? (
-                      <Text style={styles.suggestionDetail} numberOfLines={1}>
-                        {place.detail}
-                      </Text>
-                    ) : null}
-                  </View>
+                  <MaterialIcons name="my-location" size={16} color={colors.primary} />
+                  <Text style={styles.quickChipText}>Use my GPS</Text>
                 </Pressable>
-              ))}
-
-              {searchResults.length === 0 && !searching
-                ? quickWaypoints.map((wp) => (
-                    <Pressable
-                      key={wp.id}
-                      onPress={() =>
-                        applyPoint(activeField, {
-                          latitude: wp.latitude,
-                          longitude: wp.longitude,
-                          label: wp.label,
-                        })
-                      }
-                      accessibilityRole="button"
-                      style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
-                    >
-                      <MaterialIcons name="terrain" size={19} color={colors.primary} />
-                      <View style={styles.suggestionTextCol}>
-                        <Text style={styles.suggestionTitle}>{wp.label}</Text>
-                        <Text style={styles.suggestionDetail}>{wp.detail}</Text>
-                      </View>
-                    </Pressable>
-                  ))
-                : null}
-            </ScrollView>
-          </View>
-        ) : null}
-
-        <View style={styles.routeInputsCard}>
-          <View style={styles.inputsColumn}>
-            <View style={styles.inputRow}>
-              <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
-              <TextInput
-                value={startQuery}
-                onChangeText={(text) => {
-                  setStartQuery(text);
-                  setActiveField('start');
-                }}
-                onFocus={() => setActiveField('start')}
-                placeholder="Starting point"
-                placeholderTextColor={colors.textSecondary}
-                style={styles.input}
-                accessibilityLabel="Starting point"
-                returnKeyType="search"
-              />
-              {startQuery ? (
                 <Pressable
                   onPress={() => {
-                    setStartPoint(null);
-                    setStartQuery('');
-                    setActiveField('start');
+                    setPickMode(activeField);
+                    setActiveField(null);
+                    Keyboard.dismiss();
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Clear starting point"
-                  style={styles.inlineIconBtn}
+                  style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
                 >
-                  <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                  <MaterialIcons name="place" size={16} color={colors.primary} />
+                  <Text style={styles.quickChipText}>Pick on map</Text>
                 </Pressable>
-              ) : null}
-            </View>
-
-            <View style={styles.inputDivider} />
-
-            <View style={styles.inputRow}>
-              <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
-              <TextInput
-                value={destQuery}
-                onChangeText={(text) => {
-                  setDestQuery(text);
-                  setActiveField('dest');
-                }}
-                onFocus={() => setActiveField('dest')}
-                placeholder="Destination"
-                placeholderTextColor={colors.textSecondary}
-                style={styles.input}
-                accessibilityLabel="Destination"
-                returnKeyType="search"
-              />
-              {destQuery ? (
                 <Pressable
-                  onPress={handleClearRoute}
+                  onPress={() => {
+                    setActiveField(null);
+                    Keyboard.dismiss();
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel="Clear destination"
-                  style={styles.inlineIconBtn}
+                  accessibilityLabel="Close search"
+                  style={styles.dismissSearchBtn}
                 >
-                  <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                  <MaterialIcons name="expand-more" size={22} color={colors.textSecondary} />
                 </Pressable>
-              ) : null}
-            </View>
-          </View>
+              </View>
 
-          <Pressable
-            onPress={handleSwapPoints}
-            accessibilityRole="button"
-            accessibilityLabel="Swap starting point and destination"
-            style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
-          >
-            <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
-          </Pressable>
-        </View>
+              {searching ? (
+                <View style={styles.searchStatusRow}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.searchStatusText}>Searching places...</Text>
+                </View>
+              ) : null}
+
+              {searchError ? <Text style={styles.searchErrorText}>{searchError}</Text> : null}
+
+              <ScrollView style={styles.suggestionsList} keyboardShouldPersistTaps="handled">
+                {searchResults.map((place) => (
+                  <Pressable
+                    key={place.id}
+                    onPress={() =>
+                      applyPoint(activeField, {
+                        latitude: place.latitude,
+                        longitude: place.longitude,
+                        label: place.label,
+                      })
+                    }
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
+                  >
+                    <MaterialIcons name="location-on" size={19} color={colors.textSecondary} />
+                    <View style={styles.suggestionTextCol}>
+                      <Text style={styles.suggestionTitle} numberOfLines={1}>
+                        {place.label}
+                      </Text>
+                      {place.detail ? (
+                        <Text style={styles.suggestionDetail} numberOfLines={1}>
+                          {place.detail}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                ))}
+
+                {searchResults.length === 0 && !searching
+                  ? quickWaypoints.map((wp) => (
+                      <Pressable
+                        key={wp.id}
+                        onPress={() =>
+                          applyPoint(activeField, {
+                            latitude: wp.latitude,
+                            longitude: wp.longitude,
+                            label: wp.label,
+                          })
+                        }
+                        accessibilityRole="button"
+                        style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
+                      >
+                        <MaterialIcons name="terrain" size={19} color={colors.primary} />
+                        <View style={styles.suggestionTextCol}>
+                          <Text style={styles.suggestionTitle}>{wp.label}</Text>
+                          <Text style={styles.suggestionDetail}>{wp.detail}</Text>
+                        </View>
+                      </Pressable>
+                    ))
+                  : null}
+              </ScrollView>
+            </View>
+          </>
+        ) : (
+          <View style={styles.routeInputsCard}>
+            <View style={styles.inputsColumn}>
+              <View style={styles.inputRow}>
+                <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+                <TextInput
+                  value={startQuery}
+                  onChangeText={(text) => {
+                    setStartQuery(text);
+                    setActiveField('start');
+                  }}
+                  onFocus={() => setActiveField('start')}
+                  placeholder="Starting point"
+                  placeholderTextColor={colors.textSecondary}
+                  style={styles.input}
+                  accessibilityLabel="Starting point"
+                  returnKeyType="search"
+                />
+                {startQuery ? (
+                  <Pressable
+                    onPress={() => {
+                      setStartPoint(null);
+                      setStartQuery('');
+                      setActiveField('start');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear starting point"
+                    style={styles.inlineIconBtn}
+                  >
+                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <View style={styles.inputDivider} />
+
+              <View style={styles.inputRow}>
+                <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+                <TextInput
+                  value={destQuery}
+                  onChangeText={(text) => {
+                    setDestQuery(text);
+                    setActiveField('dest');
+                  }}
+                  onFocus={() => setActiveField('dest')}
+                  placeholder="Destination"
+                  placeholderTextColor={colors.textSecondary}
+                  style={styles.input}
+                  accessibilityLabel="Destination"
+                  returnKeyType="search"
+                />
+                {destQuery ? (
+                  <Pressable
+                    onPress={handleClearRoute}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear destination"
+                    style={styles.inlineIconBtn}
+                  >
+                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+
+            <Pressable
+              onPress={handleSwapPoints}
+              accessibilityRole="button"
+              accessibilityLabel="Swap starting point and destination"
+              style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
+            >
+              <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
+            </Pressable>
+          </View>
+        )}
 
         {routeData && routeSignalBanner ? (
           <View style={styles.routeSummary}>
@@ -795,7 +869,7 @@ export function MapsScreen() {
           </View>
         ) : null}
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -950,6 +1024,18 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     gap: 10,
   },
+  bottomSheetSearching: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    marginTop: 0,
+    zIndex: 40,
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+    paddingTop: 12,
+  },
   sheetHandle: {
     width: 38,
     height: 4,
@@ -1013,7 +1099,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    maxHeight: 200,
+    flexShrink: 1,
     overflow: 'hidden',
   },
   quickActionRow: {
@@ -1064,7 +1150,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   suggestionsList: {
-    maxHeight: 136,
+    maxHeight: 240,
   },
   suggestionItem: {
     flexDirection: 'row',

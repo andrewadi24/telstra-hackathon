@@ -2,12 +2,14 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, AppState, BackHandler, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomNavBar, GroupsIcon, MapIcon } from './src/components';
 import { useBackgroundSetup } from './src/backgroundSetup';
 import { stopHeartbeat, syncHeartbeat } from './src/heartbeatService';
 import { BackgroundSetupScreen } from './src/screens/BackgroundSetupScreen';
 import { GroupDetailScreen } from './src/screens/GroupDetailScreen';
 import { GroupListScreen } from './src/screens/GroupListScreen';
+import { GroupSettingsScreen } from './src/screens/GroupSettingsScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MapsScreen } from './src/screens/MapsScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
@@ -58,8 +60,10 @@ function MainApp({ profile }) {
   const setupOpen = showSetup && Boolean(setup.items);
   const [activeTab, setActiveTab] = useState('groups');
   const [showMembers, setShowMembers] = useState(true);
-  const topInset = Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 44;
-  const bottomInset = Platform.OS === 'ios' ? 20 : 0;
+  const [showGroupSettings, setShowGroupSettings] = useState(false);
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(insets.top, Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 44);
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 20 : 0);
   const selectedGroupInfo = selectedGroup
     ? groups.find(group => group.id === selectedGroup)
     : groups.find(group => group.isDefault);
@@ -133,6 +137,7 @@ function MainApp({ profile }) {
   const openGroup = useCallback(id => {
     setSelectedGroup(id);
     setShowMembers(true);
+    setShowGroupSettings(false);
   }, []);
 
   // Android shows one permission dialog at a time, so ask in turn. Neither can fail the join or create.
@@ -173,6 +178,8 @@ function MainApp({ profile }) {
         setShowSetup(false);
       } else if (activeTab === 'maps') {
         setActiveTab('groups');
+      } else if (showGroupSettings) {
+        setShowGroupSettings(false);
       } else if (viewingMembers) {
         setShowMembers(false);
       } else {
@@ -181,7 +188,7 @@ function MainApp({ profile }) {
       return true;
     });
     return () => subscription.remove();
-  }, [activeTab, setupOpen, viewingMembers]);
+  }, [activeTab, setupOpen, viewingMembers, showGroupSettings]);
 
   async function logOut() {
     // Tell the server first so it forgets this device's push token. A failure must not trap the user.
@@ -192,7 +199,10 @@ function MainApp({ profile }) {
 
   function selectTab(tab) {
     setShowSetup(false);
-    if (tab === 'groups') setShowMembers(false);
+    if (tab === 'groups') {
+      setShowMembers(false);
+      setShowGroupSettings(false);
+    }
     setActiveTab(tab);
   }
 
@@ -208,6 +218,22 @@ function MainApp({ profile }) {
             onClose={() => setShowSetup(false)} />
         ) : activeTab === 'maps' ? (
           <MapsScreen onBackToGroups={() => setActiveTab('groups')} />
+        ) : showGroupSettings && selectedGroupInfo ? (
+          <GroupSettingsScreen
+            key={`settings-${selectedGroupInfo.id}`}
+            {...(trip || { members: [] })}
+            groupName={trip?.groupName || selectedGroupInfo.groupName}
+            groupId={selectedGroupInfo.id}
+            joinCode={trip?.joinCode ?? selectedGroupInfo.joinCode}
+            onBack={() => setShowGroupSettings(false)}
+            onDeleteGroup={selectedGroupInfo.leaderPhone === memberId
+              ? async () => {
+                await deleteGroup(selectedGroupInfo);
+                setShowGroupSettings(false);
+                setShowMembers(false);
+              }
+              : undefined}
+          />
         ) : viewingMembers ? (
           <GroupDetailScreen
             key={selectedGroupInfo?.id}
@@ -215,9 +241,7 @@ function MainApp({ profile }) {
             onBack={() => setShowMembers(false)}
             setupMissing={setup.missing}
             onOpenSetup={() => setShowSetup(true)}
-            onDeleteGroup={selectedGroupInfo && selectedGroupInfo.leaderPhone === memberId
-              ? () => deleteGroup(selectedGroupInfo)
-              : undefined}
+            onOpenSettings={selectedGroupInfo ? () => setShowGroupSettings(true) : undefined}
           />
         ) : (
           <GroupListScreen
@@ -261,24 +285,30 @@ export default function App() {
 
   if (session === undefined) {
     return (
-      <View style={styles.loading}>
-        <StatusBar style="light" />
-        <ActivityIndicator color={colors.primary} />
-      </View>
+      <SafeAreaProvider>
+        <View style={styles.loading}>
+          <StatusBar style="light" />
+          <ActivityIndicator color={colors.primary} />
+        </View>
+      </SafeAreaProvider>
     );
   }
   if (!session) {
     return (
-      <>
+      <SafeAreaProvider>
         <StatusBar style="light" />
         {authScreen === 'login'
           ? <LoginScreen onShowRegister={() => setAuthScreen('register')} />
           : <RegisterScreen onShowLogin={() => setAuthScreen('login')} />}
-      </>
+      </SafeAreaProvider>
     );
   }
   // Keyed by phone so nothing from a previous account carries over.
-  return <MainApp key={session.profile.phone} profile={session.profile} />;
+  return (
+    <SafeAreaProvider>
+      <MainApp key={session.profile.phone} profile={session.profile} />
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({

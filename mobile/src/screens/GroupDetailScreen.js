@@ -1,3 +1,4 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,7 +18,6 @@ import {
   StatusSummaryCard,
 } from '../components';
 import { colors } from '../theme/colors';
-import { HeartbeatIntervalSelector } from '../components/HeartbeatIntervalSelector';
 
 const STALE_MINUTES = 10;
 
@@ -75,18 +75,14 @@ export function sortMembers(members) {
 export function GroupDetailScreen({
   groupName = 'Group Name',
   groupId,
-  joinCode,
   state,
-  onStartTrip,
-  onEndTrip,
-  onDeleteGroup,
   heartbeat,
-  onChangeInterval,
   members = [],
   loading = false,
   error = null,
   onRetry,
   onBack,
+  onOpenSettings,
   onMemberPress,
   onPingMember,
   setupMissing = 0,
@@ -94,54 +90,6 @@ export function GroupDetailScreen({
 }) {
   const [statusFilter, setStatusFilter] = useState(null);
   const [selectedMember, setSelectedMember] = useState(null);
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState('');
-  const [confirmEnd, setConfirmEnd] = useState(false);
-  const [ending, setEnding] = useState(false);
-  const [endError, setEndError] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState('');
-
-  async function startTrip() {
-    if (starting) return;
-    setStarting(true);
-    setStartError('');
-    try {
-      await onStartTrip();
-    } catch (cause) {
-      setStartError(cause.message || 'Unable to start the trip.');
-    } finally {
-      setStarting(false);
-    }
-  }
-
-  async function endTrip() {
-    if (ending) return;
-    setEnding(true);
-    setEndError('');
-    try {
-      await onEndTrip();
-      setConfirmEnd(false);
-    } catch (cause) {
-      setEndError(cause.message || 'Unable to end the trip.');
-    } finally {
-      setEnding(false);
-    }
-  }
-
-  async function deleteGroup() {
-    if (deleting) return;
-    setDeleting(true);
-    setDeleteError('');
-    try {
-      await onDeleteGroup();
-    } catch (cause) {
-      setDeleteError(cause.message || 'Unable to delete the group.');
-    } finally {
-      setDeleting(false);
-    }
-  }
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -168,7 +116,22 @@ export function GroupDetailScreen({
 
   return (
     <View style={styles.root}>
-      <ScreenHeader title={groupName} onBack={onBack} />
+      <ScreenHeader
+        title={groupName}
+        onBack={onBack}
+        rightAction={
+          onOpenSettings ? (
+            <Pressable
+              onPress={onOpenSettings}
+              accessibilityRole="button"
+              accessibilityLabel="Group settings"
+              style={({ pressed }) => [styles.settingsButton, pressed && styles.pressed]}
+            >
+              <MaterialIcons name="settings" size={22} color={colors.textPrimary} />
+            </Pressable>
+          ) : null
+        }
+      />
 
       {loading ? (
           <View style={styles.stateContainer}>
@@ -204,79 +167,6 @@ export function GroupDetailScreen({
                 <Text style={styles.tripDetail}>Tap to turn on the phone settings they need.</Text>
               </Pressable>
             )}
-            {groupId && (
-              <View style={styles.tripCard}>
-                <Text style={styles.tripText}>Group code  {joinCode}</Text>
-                <Text style={styles.tripDetail}>
-                  {state === 'ended' ? 'Trip ended'
-                    : state === 'in_progress' ? 'Trip started' : 'Waiting for the leader to start the trip'}
-                </Text>
-                {onStartTrip && (
-                  <Pressable accessibilityRole="button" disabled={starting || confirmDelete} onPress={startTrip}
-                    style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}>
-                    <Text style={styles.actionButtonText}>{starting ? 'Starting…' : 'Start trip'}</Text>
-                  </Pressable>
-                )}
-                {startError ? <Text style={styles.tripError}>{startError}</Text> : null}
-                {onEndTrip && (
-                  confirmEnd ? (
-                    <View style={styles.deleteConfirmation}>
-                      <Text style={styles.tripDetail}>
-                        End the trip only when everyone is back. Check-ins and alerts stop for the whole group, and the trip cannot be restarted.
-                      </Text>
-                      {endError ? (
-                        <Text accessibilityLiveRegion="polite" style={styles.tripError}>{endError}</Text>
-                      ) : null}
-                      <View style={styles.deleteActions}>
-                        <Pressable accessibilityRole="button" disabled={ending}
-                          style={styles.startButton} onPress={() => setConfirmEnd(false)}>
-                          <Text style={styles.actionButtonText}>Cancel</Text>
-                        </Pressable>
-                        <Pressable accessibilityRole="button" disabled={ending}
-                          style={[styles.startButton, styles.deleteButton]} onPress={endTrip}>
-                          <Text style={styles.actionButtonText}>{ending ? 'Ending…' : 'End for everyone'}</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ) : (
-                    <Pressable accessibilityRole="button" disabled={confirmDelete}
-                      onPress={() => { setEndError(''); setConfirmEnd(true); }}
-                      style={({ pressed }) => [styles.startButton, pressed && styles.pressed]}>
-                      <Text style={styles.actionButtonText}>End trip</Text>
-                    </Pressable>
-                  )
-                )}
-                {onDeleteGroup && (
-                  confirmDelete ? (
-                    <View style={styles.deleteConfirmation}>
-                      <Text style={styles.tripDetail}>
-                        This ends monitoring and permanently removes {groupName}, its check-ins and alerts for everyone.
-                      </Text>
-                      {deleteError ? (
-                        <Text accessibilityLiveRegion="polite" style={styles.tripError}>{deleteError}</Text>
-                      ) : null}
-                      <View style={styles.deleteActions}>
-                        <Pressable accessibilityRole="button" disabled={deleting}
-                          style={styles.startButton} onPress={() => setConfirmDelete(false)}>
-                          <Text style={styles.actionButtonText}>Cancel</Text>
-                        </Pressable>
-                        <Pressable accessibilityRole="button" disabled={deleting}
-                          style={[styles.startButton, styles.deleteButton]} onPress={deleteGroup}>
-                          <Text style={styles.actionButtonText}>{deleting ? 'Deleting…' : 'Delete permanently'}</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ) : (
-                    <Pressable accessibilityRole="button" disabled={starting || Boolean(onEndTrip && confirmEnd)} style={styles.deleteLink}
-                      onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>
-                      <Text style={styles.deleteText}>Delete group</Text>
-                    </Pressable>
-                  )
-                )}
-              </View>
-            )}
-            {heartbeat && <HeartbeatIntervalSelector heartbeat={heartbeat} onChangeInterval={onChangeInterval}
-              started={!groupId || state === 'in_progress'} />}
             <Text style={styles.sectionLabel}>Status</Text>
             <View style={styles.summaryRow}>
               <StatusSummaryCard
@@ -388,6 +278,14 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.surface,
+  },
+  settingsButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -8,
   },
   scroll: {
     flex: 1,
