@@ -106,12 +106,6 @@ function serverSignal(signal) {
 }
 
 const flushing = new Map();
-export async function oldestQueuedAt(context) {
-  const keys = (await AsyncStorage.getAllKeys()).filter(key => isMemberCheckIn(key, context));
-  const times = keys.map(key => Number(key.slice(key.lastIndexOf(':') + 1).split('-')[0]));
-  return times.length ? Math.min(...times) : null;
-}
-
 export function flushCheckIns(context) {
   const key = queuePrefix(context);
   if (!flushing.has(key)) {

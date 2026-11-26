@@ -88,7 +88,6 @@ export function GroupDetailScreen({
   onRetry,
   onBack,
   onOpenSettings,
-  onMemberPress,
   onPingMember,
   setupMissing = 0,
   onOpenSetup,
@@ -264,7 +263,6 @@ export function GroupDetailScreen({
                       stale={isStale}
                       showBadge={!groupId || state === 'in_progress'}
                       showDivider={index < visibleMembers.length - 1}
-                      onPress={onMemberPress ? () => onMemberPress(member) : undefined}
                       onBadgePress={() => setSelectedMember(member)}
                     />
                   );

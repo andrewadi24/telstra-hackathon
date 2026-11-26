@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import { hasLocationPermission } from './locationPermission';
@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { defaultClock, startHeartbeatClock } from './heartbeatClock';
 import { checkInNow, heartbeatRunning } from './heartbeatService';
 import { toMember } from './members';
-import { api, flushCheckIns, oldestQueuedAt, queueCheckIn } from './tripClient';
+import { api, flushCheckIns, queueCheckIn } from './tripClient';
 
 const MINUTE = 60_000;
 
@@ -20,8 +20,6 @@ export function useTrip(groupId, memberId) {
   const startWatching = useRef(null);
   const busy = useRef(false);
   const mounted = useRef(false);
-  const showing = useRef(false);
-  const nudgedOffline = useRef(false);
   const timer = useRef(null);
   const schedule = useRef(defaultClock);
   const scheduleRevision = useRef(0);
@@ -129,14 +127,8 @@ export function useTrip(groupId, memberId) {
     if (!mounted.current) return;
     try {
       await flushCheckIns(context);
-      nudgedOffline.current = false;
     } catch {
-      const oldest = await oldestQueuedAt(context).catch(() => null);
-      if (oldest && observedAt - oldest >= schedule.current.intervalMs && !nudgedOffline.current
-          && mounted.current && AppState.currentState === 'active') {
-        nudgedOffline.current = true;
-        Alert.alert('Check-in pending', 'Your group has not received your check-in. This phone will retry when the connection returns.');
-      }
+      // Offline or the server is unavailable. The check-in stays queued and is sent later.
     }
     await refresh();
   }, [context, groupId, refresh]);
@@ -209,19 +201,6 @@ export function useTrip(groupId, memberId) {
     };
   }, [checkIn, clockKey, context, refresh]);
 
-  // Tapping a member explains their status. Alerts themselves arrive as push notifications.
-  const openMember = useCallback(member => {
-    if (showing.current) return;
-    const buttons = [{ text: 'Close', onPress: () => { showing.current = false; } }];
-    if (member.isSelf && member.status === 'warning') {
-      buttons.push({ text: 'Check in', onPress: () => { showing.current = false; checkIn(); } });
-    }
-    showing.current = true;
-    Alert.alert(member.name, member.reason || 'No issues.', buttons, {
-      cancelable: true, onDismiss: () => { showing.current = false; },
-    });
-  }, [checkIn]);
-
   const state = group?.state;
   const isLeader = Boolean(group) && group.leaderPhone === memberId;
   const intervalMs = group ? group.checkInMinutes * MINUTE : null;
@@ -237,6 +216,5 @@ export function useTrip(groupId, memberId) {
     members: (group?.members || []).map(m => toMember(m, {
       selfPhone: memberId, leaderPhone: group.leaderPhone, now,
     })),
-    onMemberPress: openMember,
   };
 }
