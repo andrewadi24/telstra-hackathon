@@ -54,14 +54,15 @@ CREATE TABLE IF NOT EXISTS trip_members (         -- one row per person per trip
     location_accuracy  REAL,                      -- its radius of uncertainty in metres, or NULL
     lost_connection_at INTEGER,                   -- set by Telstra's webhook, cleared by a check-in
     excused_until      INTEGER,                   -- extra time to check in after server downtime
+    first_missed_at    INTEGER,                   -- original missed deadline if it shifted while still overdue
     PRIMARY KEY (group_id, phone)
 );
 CREATE TABLE IF NOT EXISTS trip_alerts (          -- alerts already raised, so none is raised twice
     group_id      TEXT NOT NULL,
     phone         TEXT NOT NULL,                  -- the member the alert is about
-    type          TEXT NOT NULL,                  -- reminder or group
-    problem_since INTEGER NOT NULL,               -- when that member became unreachable
-    sent_at       INTEGER NOT NULL,
+    type          TEXT NOT NULL,                  -- reminder, group or emergency_contact
+    problem_since INTEGER NOT NULL,               -- first missed deadline for a contact, unreachable time otherwise
+    sent_at       INTEGER NOT NULL,               -- when processed, including when no device was eligible
     PRIMARY KEY (group_id, phone, type, problem_since)
 );
 CREATE TABLE IF NOT EXISTS push_outbox (          -- alert pushes not yet confirmed (push.py)
@@ -87,7 +88,8 @@ CREATE TABLE IF NOT EXISTS server_state (         -- facts the server keeps abou
 # Columns added after the first version of the schema, for databases created before them.
 ADDED_COLUMNS = {"trip_members": {"signal_source": "TEXT", "telephony": "TEXT",
                                   "charging": "INTEGER", "low_power_mode": "INTEGER",
-                                  "location_accuracy": "REAL", "excused_until": "INTEGER"}}
+                                  "location_accuracy": "REAL", "excused_until": "INTEGER",
+                                  "first_missed_at": "INTEGER"}}
 
 # Tables from the earlier design. Their data cannot be read by this version.
 OLD_TABLES = ("hike_groups", "hike_group_memberships", "hike_deleted_groups", "hike_push_sent")
