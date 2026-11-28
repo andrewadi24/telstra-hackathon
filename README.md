@@ -5,7 +5,9 @@ Group hiking safety app for Telstra IoT Fest 2026.
 ```
 .
 ├── mobile/    # React Native app (Expo, JavaScript)
-└── backend/   # Flask API
+├── backend/   # Flask API
+├── data/      # Modelled Telstra coverage for the demo area (see data/README.md)
+└── scripts/   # VPS setup and the coverage data build (scripts/coverage/)
 ```
 
 ## Mobile (Expo)
@@ -25,6 +27,28 @@ and computer to the same Wi-Fi, then scan Expo's QR code.
 To use a different backend address, set `EXPO_PUBLIC_API_URL` in `mobile/.env`,
 for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`.
 Production builds use the VPS configured in `mobile/eas.json`.
+
+### Coverage map
+
+The Maps tab shows Telstra's **modelled** outdoor coverage as at 31 January 2026, from the ACCC
+(CC BY 2.5 AU), for Melbourne to Lerderderg Gorge. It is a prediction, not a measurement.
+
+| On the map | Meaning |
+|---|---|
+| Red shading | No predicted 4G |
+| Purple tint (toggle with **5G**) | Predicted 5G |
+| Plain map inside the dashed box | Predicted 4G |
+| Grey outside the box | No data |
+| Yellow dots | Telstra mobile sites (when zoomed in) |
+
+Tap the map to read the status of a spot. A planned route turns red where no coverage is
+predicted. **Demo walk** replays a simulated hiker walking into a dead zone and back. It is for
+demonstrations: it does not change the phone's location, check in or tell the group anything.
+
+The layers are bundled in the app (`mobile/src/coverage/data/`), so status lookups need no network,
+but the background map still does. To change the area or update the data, see
+[data/README.md](data/README.md) and rebuild the app. The demo walk
+(`mobile/src/coverage/demoWalk.js`) is a fixed path, so a new area needs a new path.
 
 ## Backend (Flask)
 
