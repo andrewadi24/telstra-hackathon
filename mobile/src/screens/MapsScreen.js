@@ -1,5 +1,4 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import { ensureLocationPermission, hasLocationPermission } from '../locationPermission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,33 +18,33 @@ import {
 } from 'react-native';
 import { MapLibreView } from '../components';
 import {
-  analyzeRouteSignal,
-  buildNetworkZones,
+  analyzeRouteCoverage,
+  COVERAGE_AREA,
+  COVERAGE_LAYERS,
+  COVERAGE_STATUS,
+  coverageAt,
+} from '../coverage';
+import {
   DEFAULT_CENTER,
   fetchWalkingRoute,
   formatCoordLabel,
   formatDistance,
   formatDuration,
   searchPlaces,
-  SIGNAL_META,
 } from '../mapUtils';
 import { colors } from '../theme/colors';
 
-function signalFromNetInfo(network) {
-  if (!network) return null;
-  if (network.isConnected === false) return 'no_signal';
-  const strength = network?.details?.strength;
-  if (Number.isFinite(strength) && strength >= 0) {
-    if (strength < 30) return 'weak';
-    if (strength < 65) return 'fair';
-    return 'good';
-  }
-  return network.isConnected ? 'good' : null;
+function LegendItem({ color, label }) {
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.legendSwatch, { backgroundColor: color }]} />
+      <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
 }
 
 export function MapsScreen() {
   const [userLocation, setUserLocation] = useState(null);
-  const [userSignal, setUserSignal] = useState(null);
   const [locationDenied, setLocationDenied] = useState(false);
   const [locationGranted, setLocationGranted] = useState(false);
 
@@ -64,7 +63,9 @@ export function MapsScreen() {
   const [routing, setRouting] = useState(false);
 
   const [followSelf, setFollowSelf] = useState(true);
-  const [showSignalLayer, setShowSignalLayer] = useState(true);
+  const [showCoverage, setShowCoverage] = useState(true);
+  const [show5g, setShow5g] = useState(true);
+  const [tappedSpot, setTappedSpot] = useState(null);
   const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
 
@@ -244,22 +245,6 @@ export function MapsScreen() {
   }, [locationGranted]);
 
   useEffect(() => {
-    let active = true;
-    NetInfo.fetch()
-      .then((net) => {
-        if (active) setUserSignal(signalFromNetInfo(net));
-      })
-      .catch(() => {});
-    const unsubscribeNet = NetInfo.addEventListener((net) => {
-      if (active) setUserSignal(signalFromNetInfo(net));
-    });
-    return () => {
-      active = false;
-      unsubscribeNet();
-    };
-  }, []);
-
-  useEffect(() => {
     if (followSelf && userLocation) {
       requestCamera({
         latitude: userLocation.latitude,
@@ -269,27 +254,21 @@ export function MapsScreen() {
     }
   }, [followSelf, userLocation, requestCamera]);
 
-  const zonesRef = useRef([]);
-  const zoneAnchorRef = useRef(null);
-
+  // Where search results are centred. It moves only after a real change of place, so a new GPS
+  // fix does not repeat the search.
+  const anchorRef = useRef(null);
   const anchorCenter = useMemo(() => {
     const candidate = startPoint ?? userLocation ?? DEFAULT_CENTER;
-    const prev = zoneAnchorRef.current;
+    const prev = anchorRef.current;
     if (
       !prev ||
       Math.abs(candidate.latitude - prev.latitude) > 0.01 ||
       Math.abs(candidate.longitude - prev.longitude) > 0.01
     ) {
-      zoneAnchorRef.current = candidate;
+      anchorRef.current = candidate;
     }
-    return zoneAnchorRef.current;
+    return anchorRef.current;
   }, [startPoint, userLocation]);
-
-  const zones = useMemo(() => {
-    const built = buildNetworkZones(anchorCenter, [], null, null);
-    zonesRef.current = built;
-    return built;
-  }, [anchorCenter]);
 
   useEffect(() => {
     if (!activeField) {
@@ -339,7 +318,7 @@ export function MapsScreen() {
       const fetched = await fetchWalkingRoute([startPoint, destinationPoint]);
       if (cancelled || !fetched) return;
 
-      const analysis = analyzeRouteSignal(fetched.coordinates, zones);
+      const analysis = analyzeRouteCoverage(fetched.coordinates);
       setRouteData({ ...fetched, analysis });
       setRouting(false);
 
@@ -358,7 +337,6 @@ export function MapsScreen() {
     startPoint?.longitude,
     destinationPoint?.latitude,
     destinationPoint?.longitude,
-    zones,
     requestCamera,
   ]);
 
@@ -432,7 +410,10 @@ export function MapsScreen() {
   }
 
   function handleMapTap(coord) {
-    if (!pickMode) return;
+    if (!pickMode) {
+      setTappedSpot(coord);
+      return;
+    }
     applyPoint(pickMode, {
       latitude: coord.latitude,
       longitude: coord.longitude,
@@ -475,47 +456,30 @@ export function MapsScreen() {
     }
   }
 
-  const quickWaypoints = useMemo(() => {
-    if (!activeField) return [];
-    const base = userLocation ?? DEFAULT_CENTER;
-    return [
-      {
-        id: 'quick-trailhead',
-        label: 'Trailhead Hub',
-        detail: 'Start point near map center',
-        latitude: base.latitude,
-        longitude: base.longitude,
-      },
-      {
-        id: 'quick-ridge',
-        label: 'North Ridge Lookout',
-        detail: 'Route across coverage zones',
-        latitude: base.latitude + 0.0095,
-        longitude: base.longitude + 0.0072,
-      },
-    ];
-  }, [activeField, userLocation]);
-
   const routeSignalBanner = useMemo(() => {
     if (!routeData) return null;
-    const { status, deadzoneHits, weakHits } = routeData.analysis;
-    if (status === 'deadzone') {
+    const { meters, gapCount, totalMeters } = routeData.analysis;
+    if (gapCount > 0) {
       return {
         tone: 'danger',
-        title: `Crosses ${deadzoneHits.length} deadzone${deadzoneHits.length > 1 ? 's' : ''}`,
+        title: `No predicted coverage for ${formatDistance(meters.gap)} (${gapCount} stretch${gapCount > 1 ? 'es' : ''})`,
       };
     }
-    if (status === 'weak') {
+    if (meters.unknown > 0) {
       return {
         tone: 'warn',
-        title: `Crosses ${weakHits.length} weak-signal area${weakHits.length > 1 ? 's' : ''}`,
+        title:
+          meters.unknown >= totalMeters
+            ? 'No coverage data for this route'
+            : `No coverage data for ${formatDistance(meters.unknown)} of this route`,
       };
     }
-    return {
-      tone: 'ok',
-      title: 'Good signal along route',
-    };
+    return { tone: 'ok', title: 'Predicted coverage along the whole route' };
   }, [routeData]);
+
+  // A tapped spot takes priority over the phone's own position.
+  const readoutSpot = tappedSpot ?? userLocation;
+  const readout = readoutSpot ? COVERAGE_STATUS[coverageAt(readoutSpot)] : null;
 
   return (
     <View
@@ -528,8 +492,9 @@ export function MapsScreen() {
         <MapLibreView
           initialCenter={anchorCenter}
           mapStyle={mapStyle}
-          showSignalLayer={showSignalLayer}
-          zones={zones}
+          coverage={COVERAGE_LAYERS}
+          showCoverage={showCoverage}
+          show5g={show5g}
           routeSegments={routeData?.analysis?.segments ?? []}
           startPoint={startPoint}
           destinationPoint={destinationPoint}
@@ -540,19 +505,35 @@ export function MapsScreen() {
         />
 
         <View style={styles.topLeftOverlay} pointerEvents="box-none">
-          {showSignalLayer ? (
-            <View style={styles.topSignalBar}>
-              <View style={styles.gradientTrack}>
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.no_signal.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.weak.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.fair.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.good.color }]} />
+          {showCoverage ? (
+            <View style={styles.legend}>
+              <View style={styles.legendRow}>
+                <LegendItem color={COVERAGE_STATUS.gap.color} label="No predicted 4G" />
+                {show5g ? <LegendItem color={COVERAGE_STATUS['5g'].color} label="5G" /> : null}
+                <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
               </View>
-              <View style={styles.gradientLabels}>
-                <Text style={styles.gradientLabelText}>Deadzone</Text>
-                <Text style={styles.gradientLabelText}>Weak</Text>
-                <Text style={styles.gradientLabelText}>Good</Text>
-              </View>
+              {readout ? (
+                <View style={styles.legendRow}>
+                  <Text style={styles.readoutText}>
+                    {tappedSpot ? 'Tapped spot' : 'You are here'}:{' '}
+                    <Text style={{ color: readout.color }}>{readout.label}</Text>
+                  </Text>
+                  {tappedSpot ? (
+                    <Pressable
+                      onPress={() => setTappedSpot(null)}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear tapped spot"
+                    >
+                      <MaterialIcons name="close" size={16} color={colors.textPrimary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+              <Text style={styles.legendNote}>
+                Modelled Telstra outdoor coverage, {COVERAGE_AREA.referenceDate}. Not measured.
+                Source: ACCC, CC BY 2.5 AU.
+              </Text>
             </View>
           ) : null}
 
@@ -607,21 +588,38 @@ export function MapsScreen() {
           </Pressable>
           <View style={styles.pillDivider} />
           <Pressable
-            onPress={() => setShowSignalLayer((v) => !v)}
+            onPress={() => setShowCoverage((v) => !v)}
             accessibilityRole="button"
-            accessibilityLabel={showSignalLayer ? 'Hide cellular signal overlay' : 'Show cellular signal overlay'}
+            accessibilityLabel={showCoverage ? 'Hide coverage map' : 'Show coverage map'}
             style={({ pressed }) => [
               styles.pillHalfBottom,
-              showSignalLayer && styles.pillHalfActive,
+              showCoverage && styles.pillHalfActive,
               pressed && styles.pressed,
             ]}
           >
             <MaterialIcons
               name="cell-tower"
               size={21}
-              color={showSignalLayer ? colors.surface : colors.textPrimary}
+              color={showCoverage ? colors.surface : colors.textPrimary}
             />
           </Pressable>
+          {showCoverage ? (
+            <>
+              <View style={styles.pillDivider} />
+              <Pressable
+                onPress={() => setShow5g((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={show5g ? 'Hide 5G coverage' : 'Show 5G coverage'}
+                style={({ pressed }) => [
+                  styles.pillHalfBottom,
+                  show5g && styles.pillHalfActive,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={show5g ? styles.pillTextActive : styles.pillText}>5G</Text>
+              </Pressable>
+            </>
+          ) : null}
         </View>
 
         <Pressable
@@ -839,28 +837,6 @@ export function MapsScreen() {
                   </Pressable>
                 ))}
 
-                {searchResults.length === 0 && !searching
-                  ? quickWaypoints.map((wp) => (
-                      <Pressable
-                        key={wp.id}
-                        onPress={() =>
-                          applyPoint(activeField, {
-                            latitude: wp.latitude,
-                            longitude: wp.longitude,
-                            label: wp.label,
-                          })
-                        }
-                        accessibilityRole="button"
-                        style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
-                      >
-                        <MaterialIcons name="terrain" size={19} color={colors.primary} />
-                        <View style={styles.suggestionTextCol}>
-                          <Text style={styles.suggestionTitle}>{wp.label}</Text>
-                          <Text style={styles.suggestionDetail}>{wp.detail}</Text>
-                        </View>
-                      </Pressable>
-                    ))
-                  : null}
               </ScrollView>
             </View>
           </>
@@ -961,17 +937,17 @@ export function MapsScreen() {
               {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
             </View>
 
-            {routeData.analysis?.breakdown ? (
+            {routeData.analysis.totalMeters > 0 ? (
               <View style={styles.signalBarTrack}>
-                {(['good', 'fair', 'weak', 'no_signal']).map((key) => {
-                  const ratio = routeData.analysis.breakdown[key] ?? 0;
-                  if (ratio <= 0.01) return null;
+                {['5g', '4g', 'gap', 'unknown'].map((key) => {
+                  const meters = routeData.analysis.meters[key];
+                  if (!meters) return null;
                   return (
                     <View
                       key={key}
                       style={[
                         styles.signalBarFill,
-                        { flex: ratio, backgroundColor: SIGNAL_META[key].color },
+                        { flex: meters, backgroundColor: COVERAGE_STATUS[key].color },
                       ]}
                     />
                   );
@@ -1001,7 +977,7 @@ const styles = StyleSheet.create({
     right: 72,
     gap: 8,
   },
-  topSignalBar: {
+  legend: {
     backgroundColor: 'rgba(15, 21, 17, 0.90)',
     borderColor: colors.borderSubtle,
     borderWidth: 1,
@@ -1010,23 +986,38 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 6,
   },
-  gradientTrack: {
+  legendRow: {
     flexDirection: 'row',
-    height: 6,
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 12,
+    rowGap: 4,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendSwatch: {
+    width: 10,
+    height: 10,
     borderRadius: 3,
-    overflow: 'hidden',
   },
-  gradientStop: {
-    flex: 1,
-  },
-  gradientLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  gradientLabelText: {
+  legendText: {
     color: colors.textPrimary,
     fontSize: 11,
     fontWeight: '600',
+  },
+  readoutText: {
+    flexShrink: 1,
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  legendNote: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    lineHeight: 14,
   },
   topRightPill: {
     position: 'absolute',
@@ -1058,6 +1049,16 @@ const styles = StyleSheet.create({
   },
   pillHalfActive: {
     backgroundColor: colors.primary,
+  },
+  pillText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  pillTextActive: {
+    color: colors.surface,
+    fontSize: 14,
+    fontWeight: '700',
   },
   bottomLeftLocationBtn: {
     position: 'absolute',

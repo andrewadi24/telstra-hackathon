@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import { SIGNAL_META } from '../mapUtils';
 import { colors } from '../theme/colors';
 
 function buildMapHtml(initialCenter, initialState) {
   const lat = initialCenter?.latitude ?? -37.8136;
   const lng = initialCenter?.longitude ?? 144.9631;
-  const signalMetaJson = JSON.stringify(SIGNAL_META);
   const initialStateJson = JSON.stringify(initialState ?? null);
   const initialStyle = initialState?.mapStyle || 'positron';
 
@@ -76,7 +74,6 @@ function buildMapHtml(initialCenter, initialState) {
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script>
     (function () {
-      var SIGNAL_META = ${signalMetaJson};
       var STYLES = {
         positron: 'https://tiles.openfreemap.org/styles/positron',
         liberty: 'https://tiles.openfreemap.org/styles/liberty',
@@ -102,7 +99,7 @@ function buildMapHtml(initialCenter, initialState) {
       var startMarker = null;
       var destMarker = null;
       var userMarker = null;
-      var activePopup = null;
+      var coverage = null; // sent once from React Native, kept for style changes
 
       var map = new maplibregl.Map({
         container: 'map',
@@ -118,51 +115,80 @@ function buildMapHtml(initialCenter, initialState) {
 
       map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 
-      var lastZonesKey = '';
       var lastRouteKey = '';
-      var lastVisibility = null;
 
       function emptyFC() {
         return { type: 'FeatureCollection', features: [] };
       }
 
-      function ensureLayers() {
-        if (!map.getSource('signal-zones')) {
-          map.addSource('signal-zones', { type: 'geojson', data: emptyFC() });
-          map.addLayer({
-            id: 'signal-zones-heat',
-            type: 'circle',
-            source: 'signal-zones',
-            paint: {
-              'circle-radius': [
-                'interpolate',
-                ['exponential', 2],
-                ['zoom'],
-                10, ['/', ['get', 'radiusMeters'], 121],
-                14, ['/', ['get', 'radiusMeters'], 7.56],
-                18, ['/', ['get', 'radiusMeters'], 0.47]
-              ],
-              'circle-color': [
-                'match',
-                ['get', 'level'],
-                'no_signal', '#FF443A',
-                'weak', '#FFBA3B',
-                'fair', '#92D5AC',
-                '#75DB9B'
-              ],
-              'circle-opacity': [
-                'match',
-                ['get', 'level'],
-                'no_signal', 0.48,
-                'weak', 0.42,
-                'fair', 0.30,
-                0.36
-              ],
-              'circle-blur': 0.65
-            }
-          });
+      // The first text layer of the current style. Coverage goes under it so names stay readable.
+      function firstLabelLayerId() {
+        var layers = map.getStyle().layers || [];
+        for (var i = 0; i < layers.length; i++) {
+          if (layers[i].type === 'symbol') return layers[i].id;
         }
+        return undefined;
+      }
 
+      function addCoverageLayers() {
+        if (!coverage || map.getSource('coverage-gaps')) return;
+        var west = coverage.bbox[0], south = coverage.bbox[1];
+        var east = coverage.bbox[2], north = coverage.bbox[3];
+        var areaRing = [[west, south], [west, north], [east, north], [east, south], [west, south]];
+        var worldRing = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+
+        map.addSource('coverage-gaps', {
+          type: 'geojson', data: coverage.gaps, attribution: coverage.attribution
+        });
+        map.addSource('coverage-5g', { type: 'geojson', data: coverage.fiveG });
+        // The whole world with the data area cut out of it.
+        map.addSource('coverage-outside', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {},
+                  geometry: { type: 'Polygon', coordinates: [worldRing, areaRing] } }
+        });
+        map.addSource('coverage-area', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {},
+                  geometry: { type: 'LineString', coordinates: areaRing } }
+        });
+        map.addSource('coverage-sites', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry: coverage.sites }
+        });
+
+        var below = firstLabelLayerId();
+        [
+          { id: 'coverage-outside-fill', type: 'fill', source: 'coverage-outside',
+            paint: { 'fill-color': '#5B655E', 'fill-opacity': 0.35 } },
+          { id: 'coverage-5g-fill', type: 'fill', source: 'coverage-5g',
+            paint: { 'fill-color': '#8B5CF6', 'fill-opacity': 0.2 } },
+          { id: 'coverage-gaps-fill', type: 'fill', source: 'coverage-gaps',
+            paint: { 'fill-color': '#FF443A', 'fill-opacity': 0.34 } },
+          { id: 'coverage-gaps-edge', type: 'line', source: 'coverage-gaps',
+            paint: { 'line-color': '#D92D20', 'line-width': 1, 'line-opacity': 0.7 } },
+          { id: 'coverage-area-edge', type: 'line', source: 'coverage-area',
+            paint: { 'line-color': '#3F4A43', 'line-width': 2, 'line-dasharray': [2, 2] } },
+          { id: 'coverage-sites-dot', type: 'circle', source: 'coverage-sites', minzoom: 10,
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 15, 6],
+              'circle-color': '#FFD84D',
+              'circle-stroke-color': '#0F1511',
+              'circle-stroke-width': 1
+            } }
+        ].forEach(function (layer) { map.addLayer(layer, below); });
+      }
+
+      function applyCoverageVisibility(state) {
+        if (!map.getLayer('coverage-gaps-fill')) return;
+        ['coverage-outside-fill', 'coverage-5g-fill', 'coverage-gaps-fill', 'coverage-gaps-edge',
+          'coverage-area-edge', 'coverage-sites-dot'].forEach(function (id) {
+          var show = state.showCoverage && (id !== 'coverage-5g-fill' || state.show5g);
+          map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+        });
+      }
+
+      function ensureLayers() {
         if (!map.getSource('route-segments')) {
           map.addSource('route-segments', { type: 'geojson', data: emptyFC() });
           map.addLayer({
@@ -184,10 +210,10 @@ function buildMapHtml(initialCenter, initialState) {
             paint: {
               'line-color': [
                 'match',
-                ['get', 'level'],
-                'no_signal', '#FF5252',
-                'weak', '#FFBA3B',
-                '#75DB9B'
+                ['get', 'status'],
+                'gap', '#FF5252',
+                'unknown', '#8A948D',
+                '#1FA463'
               ],
               'line-width': 4.5,
               'line-opacity': 0.96
@@ -200,33 +226,8 @@ function buildMapHtml(initialCenter, initialState) {
         if (!state || !styleReady) return;
         ensureLayers();
 
-        var wantVisible = state.showSignalLayer ? 'visible' : 'none';
-        if (wantVisible !== lastVisibility && map.getLayer('signal-zones-heat')) {
-          lastVisibility = wantVisible;
-          map.setLayoutProperty('signal-zones-heat', 'visibility', wantVisible);
-        }
-
-        var zonesKey = JSON.stringify(state.zones || []);
-        if (zonesKey !== lastZonesKey) {
-          lastZonesKey = zonesKey;
-          var zoneFeatures = (state.zones || []).map(function (z) {
-            return {
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: [z.longitude, z.latitude] },
-              properties: {
-                id: z.id || '',
-                name: z.name || 'Coverage zone',
-                level: z.level || 'fair',
-                radiusMeters: z.radiusMeters || 240,
-                isDemo: Boolean(z.isDemo)
-              }
-            };
-          });
-          var zoneSrc = map.getSource('signal-zones');
-          if (zoneSrc) {
-            zoneSrc.setData({ type: 'FeatureCollection', features: zoneFeatures });
-          }
-        }
+        addCoverageLayers();
+        applyCoverageVisibility(state);
 
         var routeKey = JSON.stringify(state.routeSegments || []);
         if (routeKey !== lastRouteKey) {
@@ -241,7 +242,7 @@ function buildMapHtml(initialCenter, initialState) {
                   type: 'LineString',
                   coordinates: seg.coordinates.map(function (c) { return [c.longitude, c.latitude]; })
                 },
-                properties: { level: seg.level || 'good' }
+                properties: { status: seg.status }
               });
             });
           }
@@ -319,9 +320,7 @@ function buildMapHtml(initialCenter, initialState) {
 
       map.on('style.load', function () {
         styleReady = true;
-        lastZonesKey = '';
         lastRouteKey = '';
-        lastVisibility = null;
         renderOverlays(latestState);
         post({ type: 'mapReady' });
       });
@@ -339,26 +338,20 @@ function buildMapHtml(initialCenter, initialState) {
           longitude: e.lngLat.lng
         });
 
-        if (styleReady && map.getLayer('signal-zones-heat')) {
-          var feats = map.queryRenderedFeatures(e.point, { layers: ['signal-zones-heat'] });
-          if (feats && feats.length > 0) {
-            var props = feats[0].properties;
-            var meta = SIGNAL_META[props.level] || SIGNAL_META.fair;
-            if (activePopup) activePopup.remove();
-            activePopup = new maplibregl.Popup({ closeButton: true, maxWidth: '220px' })
-              .setLngLat(e.lngLat)
-              .setHTML(
-                '<strong>' + props.name + '</strong><br/>' +
-                meta.label + (props.isDemo ? ' (Demo)' : ' (Live)')
-              )
-              .addTo(map);
-          }
-        }
       });
 
       map.on('dragstart', function () {
         post({ type: 'userPan' });
       });
+
+      window.__setCoverage = function (data) {
+        try {
+          coverage = data;
+          renderOverlays(latestState);
+        } catch (err) {
+          post({ type: 'mapError', message: 'Coverage layer error: ' + (err && err.message) });
+        }
+      };
 
       window.__updateMapState = function (state) {
         if (!state) return;
@@ -386,8 +379,9 @@ function buildMapHtml(initialCenter, initialState) {
 export function MapLibreView({
   initialCenter,
   mapStyle = 'positron',
-  showSignalLayer = true,
-  zones = [],
+  coverage = null,
+  showCoverage = true,
+  show5g = true,
   routeSegments = [],
   startPoint = null,
   destinationPoint = null,
@@ -405,8 +399,8 @@ export function MapLibreView({
     () =>
       buildMapHtml(initialCenter, {
         mapStyle,
-        showSignalLayer,
-        zones,
+        showCoverage,
+        show5g,
         routeSegments,
         startPoint,
         destinationPoint,
@@ -419,8 +413,8 @@ export function MapLibreView({
   const mapState = useMemo(
     () => ({
       mapStyle,
-      showSignalLayer,
-      zones,
+      showCoverage,
+      show5g,
       routeSegments,
       startPoint,
       destinationPoint,
@@ -429,8 +423,8 @@ export function MapLibreView({
     }),
     [
       mapStyle,
-      showSignalLayer,
-      zones,
+      showCoverage,
+      show5g,
       routeSegments,
       startPoint,
       destinationPoint,
@@ -444,6 +438,15 @@ export function MapLibreView({
     const payload = JSON.stringify(mapState);
     webViewRef.current.injectJavaScript(`window.__updateMapState(${payload}); true;`);
   }, [ready, mapState]);
+
+  // The layers are large and never change, so they are sent once per page load rather than
+  // with every state update.
+  useEffect(() => {
+    if (!ready || !coverage || !webViewRef.current) return;
+    webViewRef.current.injectJavaScript(
+      `window.__setCoverage(${JSON.stringify(coverage)}); true;`
+    );
+  }, [ready, coverage]);
 
   function handleMessage(event) {
     try {
