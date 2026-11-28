@@ -10,7 +10,7 @@ import uuid
 from flask import Blueprint, g, jsonify
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
-from .alerts import carry_over
+from .alerts import EMERGENCY_CONTACT, carry_over, first_missed_deadline, preserve_missed_deadline
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
 from .status import (MINUTE, UNAVAILABLE, check_in_due, signal_tier, status_and_issues, trip_state,
@@ -136,7 +136,8 @@ def new_join_code(q):
 def remove_from_group(q, group_id, phone):
     q("DELETE FROM trip_members WHERE group_id=? AND phone=?", (group_id, phone))
     q("DELETE FROM trip_alerts WHERE group_id=? AND phone=?", (group_id, phone))
-    q("DELETE FROM push_outbox WHERE group_id=? AND (phone=? OR recipient=?)", (group_id, phone, phone))
+    q("""DELETE FROM push_outbox WHERE group_id=? AND (phone=? OR (recipient=? AND type!=?))""",
+      (group_id, phone, phone, EMERGENCY_CONTACT))
 
 
 # ---------- My groups ----------
@@ -242,7 +243,14 @@ def set_check_in_interval(group_id):
         if trip_state(group) == "ended":
             raise Conflict("This trip has ended.")
         q("UPDATE trip_groups SET check_in_minutes=? WHERE id=?", (minutes, group_id))
-        return jsonify(group_json(get_group(q, group_id)))
+        updated = get_group(q, group_id)
+        if trip_state(group) == "in_progress" and minutes != group["check_in_minutes"]:
+            now = now_ms()
+            members = q("SELECT * FROM trip_members WHERE group_id=?", (group_id,)).fetchall()
+            for member in members:
+                previous = first_missed_deadline(group, member, now)
+                preserve_missed_deadline(q, updated, member, previous, now)
+        return jsonify(group_json(updated))
 
 
 @groups.post("/groups/<group_id>/check-in")
@@ -289,6 +297,7 @@ def check_in(group_id):
             raise Conflict("The trip is not in progress.")
         observed = max(group["started_at"], server_time(clean_time(data.get("observedAt")), sent_at, now))
         was_unreachable_since = unreachable_since(group, member, now)
+        previous_deadline = first_missed_deadline(group, member, now)
 
         if observed >= member["last_check_in_at"]:
             q("""UPDATE trip_members SET last_check_in_at=?, battery=?, signal=?, signal_source=?,
@@ -311,6 +320,7 @@ def check_in(group_id):
         if now <= check_in_due(group, member):  # On time again, so any excuse for downtime is over.
             q("UPDATE trip_members SET excused_until=NULL WHERE group_id=? AND phone=?", (group_id, g.phone))
             member = get_member(q, group_id, g.phone)
+        preserve_missed_deadline(q, group, member, previous_deadline, now)
         still_since = unreachable_since(group, member, now)
         if was_unreachable_since is not None and still_since is not None:
             carry_over(q, group_id, g.phone, was_unreachable_since, still_since)
