@@ -1,7 +1,8 @@
 """Turn the ACCC's national Telstra files into small GeoJSON files for one area.
 
 Run it through build.sh. Inputs are read from data/raw/ (downloaded by hand),
-outputs are written to data/. Settings are in config.json.
+outputs are written to data/, with compact copies for the mobile app. Settings
+are in config.json.
 
 All coordinates are WGS84, and every pair in this file is (longitude, latitude):
 the order KML, GeoJSON and shapely all use.
@@ -25,7 +26,7 @@ from xml.etree import ElementTree
 
 import numpy as np
 import shapely
-from shapely.geometry import MultiPolygon, Polygon, box, mapping
+from shapely.geometry import MultiPolygon, Polygon, box, mapping, shape
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parents[1] / "data"
@@ -190,6 +191,29 @@ def feature_collection(config, features):
     }
 
 
+def polygon_feature(geometry, properties, decimals):
+    geometry = mapping(geometry)
+    return {
+        "type": "Feature",
+        "properties": properties,
+        "geometry": {
+            "type": geometry["type"],
+            "coordinates": rounded(geometry["coordinates"], decimals),
+        },
+    }
+
+
+def layer_properties(config, technology, label):
+    return {
+        "operator": "Telstra",
+        "technology": technology,
+        "level": "outdoor",
+        "modelled": True,
+        "label": label,
+        "reference_date": config["reference_date"],
+    }
+
+
 def build_layer(key, config, work):
     """Child process: one layer, so its time and peak memory are measured alone."""
     started = time.monotonic()
@@ -200,22 +224,8 @@ def build_layer(key, config, work):
     clipped, counts = read_coverage(RAW / layer["file"], layer["kml_folder"], bbox)
     simple = simplify_layer(clipped, config["simplify_tolerance_deg"], decimals)
 
-    geometry = mapping(simple)
-    feature = {
-        "type": "Feature",
-        "properties": {
-            "operator": "Telstra",
-            "technology": key.upper(),
-            "level": "outdoor",
-            "modelled": True,
-            "label": MODELLED_LABEL,
-            "reference_date": config["reference_date"],
-        },
-        "geometry": {
-            "type": geometry["type"],
-            "coordinates": rounded(geometry["coordinates"], decimals),
-        },
-    }
+    properties = layer_properties(config, key.upper(), MODELLED_LABEL)
+    feature = polygon_feature(simple, properties, decimals)
     write_json(work / layer["output"], feature_collection(config, [feature]))
     (work / f"{key}_clipped.wkb").write_bytes(shapely.to_wkb(clipped))
 
@@ -264,6 +274,50 @@ def compare_5g_with_4g(work, bbox):
             for size, patch in patches[:5]
         ],
     }
+
+
+def build_gaps(config, work):
+    """The part of the area with no predicted 4G: the box minus the written 4G layer.
+
+    5G does not count. The few places with 5G but no 4G stay marked as gaps,
+    the cautious reading for a safety app.
+    """
+    written = json.loads((work / config["coverage"]["4g"]["output"]).read_text())
+    four = shape(written["features"][0]["geometry"])
+    decimals = config["coordinate_decimals"]
+    gaps = shapely.set_precision(shapely.difference(box(*config["bbox"]), four), 10**-decimals)
+    gaps = shapely.orient_polygons(as_multipolygon(gaps), exterior_cw=False)
+    properties = layer_properties(
+        config, "4G", "No predicted 4G outdoor coverage (modelled, not measured)"
+    )
+    feature = polygon_feature(gaps, properties, decimals)
+    write_json(work / config["gaps"]["output"], feature_collection(config, [feature]))
+    latitude = (config["bbox"][1] + config["bbox"][3]) / 2
+    return {**vertex_counts(gaps), "area_km2": round(area_km2(gaps, latitude), 3)}
+
+
+def build_app_files(config, work):
+    """Small .json copies the mobile app can import. Returns their file names."""
+    sites = json.loads((work / config["sites"]["output"]).read_text())["features"]
+    files = {
+        "area.json": {
+            "areaName": config["area_name"],
+            "bbox": config["bbox"],
+            "referenceDate": config["reference_date"],
+            "attribution": config["attribution"],
+            "label": MODELLED_LABEL,
+        },
+        "gaps.json": json.loads((work / config["gaps"]["output"]).read_text()),
+        "coverage5g.json": json.loads((work / config["coverage"]["5g"]["output"]).read_text()),
+        # The map only draws dots, so one MultiPoint is enough.
+        "sites.json": {
+            "type": "MultiPoint",
+            "coordinates": [site["geometry"]["coordinates"] for site in sites],
+        },
+    }
+    for name, content in files.items():
+        write_json(work / name, content)
+    return list(files)
 
 
 def build_sites(config, work):
@@ -345,9 +399,12 @@ def main():
 
         print("Comparing 5G with 4G...", flush=True)
         gap = compare_5g_with_4g(work, config["bbox"])
+        gaps = build_gaps(config, work)
+        app_files = build_app_files(config, work)
 
         outputs = {}
         names = [config["sites"]["output"]] + [c["output"] for c in config["coverage"].values()]
+        names.append(config["gaps"]["output"])
         for name in names:
             content = json.loads((work / name).read_text())
             outputs[name] = {
@@ -356,6 +413,7 @@ def main():
             }
         for key, layer in config["coverage"].items():
             outputs[layer["output"]]["polygons"] = layers[key]["output"]["polygons"]
+        outputs[config["gaps"]["output"]]["polygons"] = gaps["polygons"]
 
         meta = {
             "label": MODELLED_LABEL,
@@ -378,6 +436,7 @@ def main():
             "outputs": outputs,
             "sites": sites,
             "layers": layers,
+            "gaps_without_4g": gaps,
             "five_g_without_four_g": gap,
             "built_with": {
                 "python": platform.python_version(),
@@ -387,8 +446,13 @@ def main():
         }
         write_json(work / "coverage_meta.json", meta, indent=2)
 
+        app_dir = DATA.parent / config["app_output_dir"]
+        app_dir.mkdir(parents=True, exist_ok=True)
+        app_sizes = {name: (work / name).stat().st_size for name in app_files}
         for name in names + ["coverage_meta.json"]:
             shutil.move(work / name, DATA / name)
+        for name in app_files:
+            shutil.move(work / name, app_dir / name)
 
     print(f"\nSites kept: {sites['kept']} of {sites['source_rows']}")
     print(f"5G without 4G: {gap['area_km2']} km2 ({gap['share_of_5g_area_percent']}% of 5G), "
@@ -400,6 +464,8 @@ def main():
         too_big = info["bytes"] > config["max_layer_bytes"]
         print(f"  data/{name}: {info['bytes'] / 1000:.0f} kB"
               + ("  WARNING: over the size target, raise the tolerance" if too_big else ""))
+    for name, size in app_sizes.items():
+        print(f"  {config['app_output_dir']}/{name}: {size / 1000:.0f} kB")
     print(f"Total time: {time.monotonic() - started:.0f} s")
 
 

@@ -23,6 +23,8 @@
       "output": "coverage_5g_outdoor.geojson"
     }
   },
+  "gaps": { "output": "coverage_4g_gaps.geojson" },
+  "app_output_dir": "mobile/src/coverage/data",
   "sites": {
     "resource_name": "Mobile sites - Telstra - 2026",
     "file": "mobile-sites-telstra-2026.csv",

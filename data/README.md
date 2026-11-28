@@ -14,6 +14,7 @@ dead zones. Port Phillip Bay falls in the southwest of the box and shows as not 
 |---|---|
 | `coverage_4g_outdoor.geojson` | One MultiPolygon: where 4G is predicted outdoors |
 | `coverage_5g_outdoor.geojson` | One MultiPolygon: where 5G (standalone or non-standalone) is predicted outdoors |
+| `coverage_4g_gaps.geojson` | One MultiPolygon: the part of the bbox with **no** predicted 4G (5G-only spots included) |
 | `sites_telstra.geojson` | One point per row of the Telstra sites list inside the area |
 | `coverage_meta.json` | Source, licence, bbox, tolerance, counts, sizes, input hashes, 5G/4G check |
 
@@ -21,6 +22,9 @@ Every coordinate is WGS84 and written **`[longitude, latitude]`**.
 
 Site properties: `rfnsa_id` (not guaranteed unique), `4g_mhz` and `5g_mhz` (lists of bands),
 `2g_mhz` (only if listed), `co_funded`, and `co_funding_program` when there is one.
+
+The build also writes compact copies to `mobile/src/coverage/data/`, which the app imports. Do not
+edit them by hand.
 
 ## Reading the layers
 
@@ -41,7 +45,7 @@ Site properties: `rfnsa_id` (not guaranteed unique), `4g_mhz` and `5g_mhz` (list
    ./scripts/coverage/build.sh
    ```
 
-It builds all four files and then runs the checks and test points. To check without rebuilding:
+It builds all the files and then runs the checks and test points. To check without rebuilding:
 
 ```bash
 scripts/coverage/.venv/bin/python scripts/coverage/verify_coverage.py

@@ -48,6 +48,22 @@ def main():
         size = path.stat().st_size
         check(size <= config["max_layer_bytes"], f"{path.name}: {size / 1000:.0f} kB")
 
+    gaps_path = DATA / config["gaps"]["output"]
+    gaps = shape(json.loads(gaps_path.read_text())["features"][0]["geometry"])
+    check(gaps.is_valid and area.covers(gaps), f"{gaps_path.name}: valid, inside the bounding box")
+    # In square degrees, 1e-7 is about 1000 square metres: only rounding differences.
+    expected = shapely.difference(box(*config["bbox"]), layers["4g"])
+    mismatch = shapely.symmetric_difference(gaps, expected).area
+    check(mismatch < 1e-7, f"{gaps_path.name}: exactly the part of the box without 4G")
+
+    app = DATA.parent / config["app_output_dir"]
+    for name, source in (("gaps.json", gaps_path.name),
+                         ("coverage5g.json", config["coverage"]["5g"]["output"])):
+        check((app / name).read_bytes() == (DATA / source).read_bytes(),
+              f"app copy {name} matches data/{source}")
+    check(json.loads((app / "area.json").read_text())["bbox"] == config["bbox"],
+          "app copy area.json has the configured bounding box")
+
     sites_path = DATA / config["sites"]["output"]
     sites = json.loads(sites_path.read_text())["features"]
     check(all(area.covers(shape(s["geometry"])) for s in sites),

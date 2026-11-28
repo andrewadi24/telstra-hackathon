@@ -1,6 +1,6 @@
 {
   "label": "Modelled outdoor coverage (predicted by Telstra, not measured)",
-  "generated_at": "2026-11-28T06:42:02+00:00",
+  "generated_at": "2026-11-28T06:42:43+00:00",
   "area_name": "Melbourne to Lerderderg Gorge",
   "bbox": [
     144.28,
@@ -50,6 +50,11 @@
       "bytes": 485794,
       "features": 1,
       "polygons": 277
+    },
+    "coverage_4g_gaps.geojson": {
+      "bytes": 61329,
+      "features": 1,
+      "polygons": 280
     }
   },
   "sites": {
@@ -104,9 +109,15 @@
         "area_km2": 3733.631
       },
       "changed_by_simplifying_km2": 1.672,
-      "seconds": 5.1,
+      "seconds": 5.2,
       "peak_memory_mb": 139
     }
+  },
+  "gaps_without_4g": {
+    "polygons": 280,
+    "holes": 0,
+    "vertices": 2746,
+    "area_km2": 304.368
   },
   "five_g_without_four_g": {
     "area_km2": 4.075,
