@@ -367,7 +367,9 @@ function buildMapHtml(initialCenter, initialState) {
           if (state.mapStyle && state.mapStyle !== activeStyle && STYLES[state.mapStyle]) {
             activeStyle = state.mapStyle;
             styleReady = false;
-            map.setStyle(STYLES[activeStyle]);
+            // Without diff: false MapLibre patches the style in place, drops our layers and never
+            // fires style.load again, which leaves the overlays stuck.
+            map.setStyle(STYLES[activeStyle], { diff: false });
             return;
           }
           renderOverlays(state);
