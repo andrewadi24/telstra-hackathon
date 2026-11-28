@@ -1,0 +1,3 @@
+# Offline developer tool only. These are not backend dependencies.
+# The shapely wheel bundles GEOS, so GDAL does not need to be installed.
+shapely==2.1.2

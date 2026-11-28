@@ -1,0 +1,159 @@
+{
+  "label": "Modelled outdoor coverage (predicted by Telstra, not measured)",
+  "generated_at": "2026-11-28T06:23:40+00:00",
+  "area_name": "Blue Mountains: Katoomba, Blackheath, Wentworth Falls and the Grose Valley",
+  "bbox": [
+    150.22,
+    -33.76,
+    150.45,
+    -33.55
+  ],
+  "coordinate_order": "[longitude, latitude], WGS84",
+  "reference_date": "2026-01-31",
+  "source_url": "https://data.gov.au/data/dataset/4b472a18-d0fa-409c-994a-ab17162bcb90",
+  "licence": "Creative Commons Attribution 2.5 Australia (CC BY 2.5 AU)",
+  "licence_url": "https://creativecommons.org/licenses/by/2.5/au/",
+  "attribution": "Source: Australian Competition and Consumer Commission (ACCC), Mobile Infrastructure Report data release, Telstra data as at 31 January 2026, CC BY 2.5 AU. Clipped, merged and simplified.",
+  "simplify_tolerance_deg": 0.0003,
+  "coordinate_decimals": 5,
+  "resources": {
+    "4g": {
+      "resource_name": "Coverage map - Telstra - 4G - Outdoor - 2026",
+      "file": "coverage-map-telstra-4g-outdoor-2026.kml",
+      "bytes": 294043721,
+      "sha256": "18a28b3b7512e4b958afc554101aaa82be1bbe6cabc8b556d846673612dfb306"
+    },
+    "5g": {
+      "resource_name": "Coverage map - Telstra - 5G - Outdoor - 2026",
+      "file": "coverage-map-telstra-5g-outdoor-2026.kml",
+      "bytes": 584051950,
+      "sha256": "35cfb27c577d16097901e1e730deb2c31064cf155554db13d95d4254660f862a"
+    },
+    "sites": {
+      "resource_name": "Mobile sites - Telstra - 2026",
+      "file": "mobile-sites-telstra-2026.csv",
+      "bytes": 769717,
+      "sha256": "79cc41e0eb2130bf2b8dd55058cb62ee8c2719dda688e3fd0d6c9dbb9ff718c5"
+    }
+  },
+  "outputs": {
+    "sites_telstra.geojson": {
+      "bytes": 3277,
+      "features": 17
+    },
+    "coverage_4g_outdoor.geojson": {
+      "bytes": 29120,
+      "features": 1,
+      "polygons": 2
+    },
+    "coverage_5g_outdoor.geojson": {
+      "bytes": 208653,
+      "features": 1,
+      "polygons": 310
+    }
+  },
+  "sites": {
+    "source_rows": 12175,
+    "kept": 17
+  },
+  "layers": {
+    "4g": {
+      "source": {
+        "placemarks": 15305,
+        "polygons": 15307,
+        "holes": 351223,
+        "polygons_kept": 1,
+        "holes_kept": 132,
+        "skipped_lines": 4
+      },
+      "clipped": {
+        "polygons": 2,
+        "holes": 120,
+        "vertices": 1479,
+        "area_km2": 403.203
+      },
+      "output": {
+        "polygons": 2,
+        "holes": 120,
+        "vertices": 1308,
+        "area_km2": 403.258
+      },
+      "changed_by_simplifying_km2": 0.422,
+      "seconds": 2.2,
+      "peak_memory_mb": 314
+    },
+    "5g": {
+      "source": {
+        "placemarks": 240448,
+        "polygons": 240448,
+        "holes": 852128,
+        "polygons_kept": 303,
+        "holes_kept": 496,
+        "skipped_lines": 0
+      },
+      "clipped": {
+        "polygons": 313,
+        "holes": 484,
+        "vertices": 11832,
+        "area_km2": 293.845
+      },
+      "output": {
+        "polygons": 310,
+        "holes": 457,
+        "vertices": 9475,
+        "area_km2": 293.839
+      },
+      "changed_by_simplifying_km2": 0.675,
+      "seconds": 4.6,
+      "peak_memory_mb": 114
+    }
+  },
+  "five_g_without_four_g": {
+    "area_km2": 6.179,
+    "share_of_5g_area_percent": 2.1,
+    "patches": 463,
+    "patches_of_at_least_one_cell": 131,
+    "largest": [
+      {
+        "area_km2": 0.9347,
+        "lon_lat": [
+          150.38627,
+          -33.5755
+        ]
+      },
+      {
+        "area_km2": 0.8253,
+        "lon_lat": [
+          150.41263,
+          -33.57632
+        ]
+      },
+      {
+        "area_km2": 0.1607,
+        "lon_lat": [
+          150.39761,
+          -33.56533
+        ]
+      },
+      {
+        "area_km2": 0.1193,
+        "lon_lat": [
+          150.40764,
+          -33.56326
+        ]
+      },
+      {
+        "area_km2": 0.1152,
+        "lon_lat": [
+          150.42504,
+          -33.74839
+        ]
+      }
+    ]
+  },
+  "built_with": {
+    "python": "3.14.6",
+    "shapely": "2.1.2",
+    "geos": "3.13.1"
+  }
+}
