@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS trip_alerts (          -- alerts already raised, so n
     type          TEXT NOT NULL,                  -- reminder, group or leader_escalation
     problem_since INTEGER NOT NULL,               -- when that member became unreachable
     sent_at       INTEGER NOT NULL,               -- when processed, including when no device was eligible
+    delivery_state TEXT,                          -- leader escalation delivery, NULL for older alerts
     PRIMARY KEY (group_id, phone, type, problem_since)
 );
 CREATE TABLE IF NOT EXISTS push_outbox (          -- alert pushes not yet confirmed (push.py)
@@ -92,7 +93,8 @@ ADDED_COLUMNS = {"trip_members": {"signal_source": "TEXT", "telephony": "TEXT",
                                   "charging": "INTEGER", "low_power_mode": "INTEGER",
                                   "location_accuracy": "REAL", "excused_until": "INTEGER",
                                   "first_missed_at": "INTEGER", "last_missed_since": "INTEGER",
-                                  "last_reconnected_at": "INTEGER"}}
+                                  "last_reconnected_at": "INTEGER"},
+                 "trip_alerts": {"delivery_state": "TEXT"}}
 
 # Tables from the earlier design. Their data cannot be read by this version.
 OLD_TABLES = ("hike_groups", "hike_group_memberships", "hike_deleted_groups", "hike_push_sent")

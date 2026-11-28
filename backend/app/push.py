@@ -35,6 +35,7 @@ GIVE_UP_AFTER = 6 * 60 * MINUTE
 RECEIPT_DELAY = 15 * MINUTE  # Expo's advice. Also the wait before asking again.
 RECEIPT_LIFETIME = 24 * 60 * MINUTE  # Expo deletes receipts after a day.
 TOKEN_PATTERN = re.compile(r"Expo(nent)?PushToken\[[\w-]{1,150}\]")
+LEADER_ESCALATION = "leader_escalation"
 
 push = Blueprint("push", __name__)
 log = logging.getLogger(__name__)
@@ -79,6 +80,28 @@ def queue(q, alert, recipient, message, now):
          VALUES (?,?,?,?,?,?,?,?,?)""", (*alert, recipient, message["to"], json.dumps(message), now, now))
 
 
+def allow_escalation_on_replacement(q, alert):
+    """Reopen an escalation if its devices were unavailable and no delivery is outstanding."""
+    updated = q("""UPDATE trip_alerts SET delivery_state=NULL
+                   WHERE (group_id, phone, type, problem_since) = (?, ?, ?, ?)
+                   AND delivery_state='device_unavailable'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM push_outbox
+                       WHERE (group_id, phone, type, problem_since) = (?, ?, ?, ?)
+                   )""", (*alert, *alert))
+    return updated.rowcount == 1
+
+
+def record_escalation_delivery(q, row, state):
+    if row["type"] != LEADER_ESCALATION:
+        return
+    # The alert's key can move after a late check-in while the Expo request is in flight.
+    q("""UPDATE trip_alerts SET delivery_state=?
+         WHERE (group_id, phone, type, problem_since) = (
+             SELECT group_id, phone, type, problem_since FROM push_outbox WHERE id=?
+         ) AND delivery_state IS NOT 'confirmed'""", (state, row["id"]))
+
+
 def deliver(database, now, still_wanted):
     """Send the messages that are due. still_wanted(q, row, now) says whether one should still go."""
     due = []
@@ -116,6 +139,7 @@ def deliver(database, now, still_wanted):
                     q("UPDATE push_outbox SET ticket_id=?, next_attempt_at=? WHERE id=?",
                       (ticket["id"], now + RECEIPT_DELAY, row["id"]))
                 elif ticket.get("status") == "ok":
+                    record_escalation_delivery(q, row, "confirmed")
                     forget(q, row)  # No id, so there is no receipt to ask for.
                 elif error_code(ticket) != "MessageRateExceeded":  # That one waits for its next attempt.
                     refused(q, row, ticket)
@@ -142,6 +166,7 @@ def check_receipts(database, now):
                 if receipt is None:
                     continue  # Not ready yet. Asked again later.
                 if receipt.get("status") == "ok":
+                    record_escalation_delivery(q, row, "confirmed")
                     forget(q, row)
                 elif error_code(receipt) == "MessageRateExceeded":
                     q("UPDATE push_outbox SET ticket_id=NULL, next_attempt_at=? WHERE id=?",
@@ -198,7 +223,8 @@ def forget(q, row):
 def refused(q, row, answer):
     """Expo, Google or Apple will not deliver this message, now or later."""
     if error_code(answer) == "DeviceNotRegistered":
-        q("DELETE FROM hike_push_tokens WHERE token=?", (row["token"],))
+        q("DELETE FROM hike_push_tokens WHERE token=? AND phone=?", (row["token"], row["recipient"]))
+        record_escalation_delivery(q, row, "device_unavailable")
     else:
         log.warning("Expo refused a push (%s): %s", error_code(answer), redact(answer.get("message")))
     forget(q, row)

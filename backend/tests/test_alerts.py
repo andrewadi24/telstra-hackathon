@@ -203,6 +203,80 @@ def test_network_loss_alone_can_trigger_leader_escalation(client, trip, clock, c
     assert expo[-1]["to"] == ANDREW_DEVICE
 
 
+def test_repeated_loss_report_keeps_the_original_leader_deadline(client, trip, clock, check, devices, expo):
+    # Isolate the network reports from the separate missed-check-in deadline.
+    client.put(f"{trip.url}/check-in-interval", headers=trip.andrew_auth, json={"checkInMinutes": 60})
+    url = f"{WEBHOOK}?group={trip.id}"
+    assert client.post(url, json={"phone": trip.sam}).status_code == 200
+    check()
+    clock.forward(minutes=2)
+    check()
+    clock.forward(minutes=27)
+    assert client.post(url, json={"phone": trip.sam}).status_code == 200
+    check()
+    clock.forward(minutes=1)
+    check()
+
+    assert [(m["data"]["type"], m["to"]) for m in expo] == [
+        ("reminder", SAM_DEVICE), ("group", ANDREW_DEVICE), ("leader_escalation", ANDREW_DEVICE),
+    ]
+
+
+def test_late_sample_does_not_postpone_the_two_minute_group_alert(trip, clock, check, devices, expo):
+    start = clock.now
+    sam_goes_quiet(trip, clock, minutes=6)  # First deadline was 5:30.
+    check()
+    clock.forward(minutes=1, seconds=30)
+    # The sample moves the deadline to 7:00, which is still overdue.
+    assert trip.check_in(trip.sam_auth, observedAt=start + 90_000, sentAt=clock.now).status_code == 200
+    assert "missed_check_in" in trip.member(trip.sam)["issues"]
+    check()
+    assert [(m["data"]["type"], m["to"]) for m in expo] == [
+        ("reminder", SAM_DEVICE), ("group", ANDREW_DEVICE),
+    ]
+
+
+def test_replacement_device_receives_escalation_refused_for_old_token(client, trip, clock, check, devices, flaky):
+    sam_goes_quiet(trip, clock, minutes=8)
+    check()
+    sam_goes_quiet(trip, clock, minutes=28)
+    flaky.ticket = {"status": "error", "details": {"error": "DeviceNotRegistered"}}
+    assert check() == [(trip.id, trip.sam, "leader_escalation")]
+    replacement = "ExponentPushToken[andrew-replacement]"
+    response = client.post("/api/me/push-token", headers=trip.andrew_auth, json={"token": replacement})
+    assert response.status_code == 200
+    flaky.ticket = None
+    clock.forward(seconds=15)
+    check()
+    check()
+    assert [m["to"] for m in flaky.accepted if m["data"]["type"] == "leader_escalation"] == [replacement]
+
+
+@pytest.mark.parametrize("second_device_confirmed", [False, True])
+def test_replacement_depends_on_all_escalation_receipts(
+    client, trip, clock, check, devices, flaky, outbox, second_device_confirmed
+):
+    url = "/api/me/push-token"
+    second = "ExponentPushToken[andrew-second]"
+    assert client.post(url, headers=trip.andrew_auth, json={"token": second}).status_code == 200
+    sam_goes_quiet(trip, clock, minutes=36)
+    check()
+    escalation = {row["token"]: row["ticket_id"] for row in outbox() if row["type"] == "leader_escalation"}
+    refused = {"status": "error", "details": {"error": "DeviceNotRegistered"}}
+    flaky.receipts[escalation[ANDREW_DEVICE]] = refused
+    flaky.receipts[escalation[second]] = {"status": "ok"} if second_device_confirmed else refused
+
+    sam_goes_quiet(trip, clock, minutes=15)
+    check()  # Inspect the original tickets.
+    replacement = "ExponentPushToken[andrew-replacement]"
+    assert client.post(url, headers=trip.andrew_auth, json={"token": replacement}).status_code == 200
+    check()
+    check()
+
+    sent_to_replacement = [m["data"]["type"] for m in flaky.accepted if m["to"] == replacement]
+    assert sent_to_replacement == ([] if second_device_confirmed else ["leader_escalation"])
+
+
 def test_queued_direct_to_contact_pushes_from_the_previous_version_are_dropped(
     app, trip, client, clock, check, register, expo, outbox
 ):

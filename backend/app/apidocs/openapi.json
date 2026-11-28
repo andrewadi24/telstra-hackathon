@@ -1581,13 +1581,16 @@
             }
           }
         ],
-        "description": "⚠️ Open to anyone, and uses a Telstra token hard-coded in the source. Calls Telstra's sandbox location-retrieval API and passes the answer through. Nothing else in the backend uses it. `app/routes.py` → `one_location`.",
+        "description": "Calls Telstra's sandbox location-retrieval API and passes the answer through. Requires the server to set TELSTRA_LOCATION_TOKEN. `app/routes.py` → `one_location`.",
         "responses": {
           "200": {
             "description": "Telstra's response, passed through"
           },
           "502": {
             "description": "Telstra unreachable or returned bad data"
+          },
+          "503": {
+            "description": "Telstra location lookup is not configured"
           }
         }
       }

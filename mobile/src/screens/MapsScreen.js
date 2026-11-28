@@ -349,11 +349,7 @@ export function MapsScreen() {
       if (cancelled || !fetched) return;
 
       const analysis = analyzeRouteSignal(fetched.coordinates, zones);
-      setRouteData({
-        ...fetched,
-        analysis,
-        usedDetour: Boolean(detour),
-      });
+      setRouteData({ ...fetched, analysis });
       setRouting(false);
 
       setFollowSelf(false);
@@ -512,23 +508,23 @@ export function MapsScreen() {
 
   const routeSignalBanner = useMemo(() => {
     if (!routeData) return null;
-    const { status, deadzoneHits, weakHits } = routeData.analysis;
+    const { status, deadzoneHits, weakHits, breakdown } = routeData.analysis;
     if (status === 'deadzone') {
       return {
         tone: 'danger',
-        title: `Crosses ${deadzoneHits.length} deadzone${deadzoneHits.length > 1 ? 's' : ''}`,
+        title: `Crosses ${deadzoneHits.length} demo deadzone${deadzoneHits.length > 1 ? 's' : ''}`,
       };
     }
     if (status === 'weak') {
       return {
         tone: 'warn',
-        title: `Crosses ${weakHits.length} weak-signal area${weakHits.length > 1 ? 's' : ''}`,
+        title: `Crosses ${weakHits.length} demo weak-signal area${weakHits.length > 1 ? 's' : ''}`,
       };
     }
-    return {
-      tone: 'ok',
-      title: routeData.usedDetour ? 'Detour avoids deadzones' : 'Good signal along route',
-    };
+    if (status === 'unknown') {
+      return { title: breakdown.unknown === 1 ? 'Coverage unknown' : 'Coverage unknown along part of route' };
+    }
+    return { tone: 'ok', title: breakdown.fair ? 'Fair signal in demo coverage' : 'Good signal in demo coverage' };
   }, [routeData]);
 
   return (
@@ -994,7 +990,7 @@ export function MapsScreen() {
 
             {routeData.analysis?.breakdown ? (
               <View style={styles.signalBarTrack}>
-                {(['good', 'fair', 'weak', 'no_signal']).map((key) => {
+                {(['good', 'fair', 'weak', 'no_signal', 'unknown']).map((key) => {
                   const ratio = routeData.analysis.breakdown[key] ?? 0;
                   if (ratio <= 0.01) return null;
                   return (

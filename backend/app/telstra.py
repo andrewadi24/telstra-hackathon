@@ -37,8 +37,12 @@ def lost_connection():
             raise NotFound("Unknown group. Name the trip with ?group=<group id>.")
         if trip_state(group) != "in_progress":
             raise Conflict("The trip is not in progress.")
-        updated = q("UPDATE trip_members SET lost_connection_at=? WHERE group_id=? AND phone=?",
-                    (now_ms(), group_id, phone))
+        # Repeated reports during the same loss keep the original start time.
+        updated = q("""UPDATE trip_members
+                       SET lost_connection_at = CASE
+                           WHEN lost_connection_at >= last_check_in_at THEN lost_connection_at
+                           ELSE ? END
+                       WHERE group_id=? AND phone=?""", (now_ms(), group_id, phone))
         if updated.rowcount == 0:
             raise NotFound("That person is not in this group.")
     return jsonify(status="ok")
