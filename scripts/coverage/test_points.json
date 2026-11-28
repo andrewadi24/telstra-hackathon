@@ -1,26 +1,26 @@
 {
-  "_comment": "Coordinates are WGS84 longitude and latitude. Expected values were chosen from local geography before the layers were first built. They are assumptions, not field measurements.",
+  "_comment": "Coordinates are WGS84 longitude and latitude. Expected values were chosen from local geography before the layers for this area were first built. They are assumptions, not field measurements.",
   "points": [
     {
-      "name": "Katoomba railway station",
-      "lon": 150.311347,
-      "lat": -33.711904,
+      "name": "Flinders Street Station, Melbourne",
+      "lon": 144.9671,
+      "lat": -37.8183,
       "expect": { "4g": true, "5g": true },
-      "basis": "Centre of the largest town in the area. Coordinates from Wikipedia."
+      "basis": "Central Melbourne, where the demo is held."
     },
     {
-      "name": "Wentworth Falls railway station",
-      "lon": 150.376418,
-      "lat": -33.709878,
+      "name": "Bacchus Marsh town centre",
+      "lon": 144.437,
+      "lat": -37.675,
       "expect": { "4g": true },
-      "basis": "Town centre on the highway. Coordinates from Wikipedia. 5G not asserted."
+      "basis": "Largest town near the gorge. 5G not asserted."
     },
     {
-      "name": "Blue Gum Forest, Grose Valley floor",
-      "lon": 150.358,
-      "lat": -33.6075,
+      "name": "Lerderderg Gorge",
+      "lon": 144.4161,
+      "lat": -37.6051,
       "expect": { "4g": false, "5g": false },
-      "basis": "Walk-in only, below the valley cliffs, so a likely dead zone. Coordinates from Wikipedia."
+      "basis": "Deep river gorge, so a likely dead zone. Coordinates from Wikipedia."
     }
   ]
 }

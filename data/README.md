@@ -1,8 +1,9 @@
 # Telstra coverage data
 
-Small files cut from the ACCC's national Telstra data for one demo area: the Blue Mountains around
-Katoomba, Blackheath, Wentworth Falls and the Grose Valley
-(bbox `150.22, -33.76, 150.45, -33.55` as min lon, min lat, max lon, max lat).
+Small files cut from the ACCC's national Telstra data for one demo area: Melbourne to Lerderderg
+Gorge (bbox `144.28, -37.95, 145.20, -37.44` as min lon, min lat, max lon, max lat). The city is
+where the app is demonstrated, and the gorge, about 50 km to the northwest, has large predicted
+dead zones. Port Phillip Bay falls in the southwest of the box and shows as not covered.
 
 **This is modelled coverage.** It is Telstra's prediction for a handheld phone used outdoors, as at
 **31 January 2026**. It is not a measurement and not current coverage.

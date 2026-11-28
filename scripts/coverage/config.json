@@ -1,6 +1,6 @@
 {
-  "area_name": "Blue Mountains: Katoomba, Blackheath, Wentworth Falls and the Grose Valley",
-  "bbox": [150.22, -33.76, 150.45, -33.55],
+  "area_name": "Melbourne to Lerderderg Gorge",
+  "bbox": [144.28, -37.95, 145.2, -37.44],
   "simplify_tolerance_deg": 0.0003,
   "coordinate_decimals": 5,
   "max_layer_bytes": 2000000,
