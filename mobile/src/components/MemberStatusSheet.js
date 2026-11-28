@@ -237,6 +237,7 @@ export function MemberStatusSheet({
               {member.reason ? 'Status details' : `What ${statusInfo.title} means`}
             </Text>
             <Text style={styles.infoBody}>{member.reason || statusInfo.description}</Text>
+            {member.recoveryNotice ? <Text style={styles.infoBody}>{member.recoveryNotice}</Text> : null}
           </View>
 
           <View style={styles.metaCard}>

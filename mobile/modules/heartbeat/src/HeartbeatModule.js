@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo';
+import { requireOptionalNativeModule } from 'expo';
 
 /**
  * Background check-ins (Android). See HeartbeatService.kt.
@@ -9,4 +9,5 @@ import { requireNativeModule } from 'expo';
  *   getStatus(): { running, batteryUnrestricted, locationServices, notifications }
  *   openBatterySettings(), openLocationSettings(), openNotificationSettings()
  */
-export default requireNativeModule('Heartbeat');
+// Expo Go uses foreground JavaScript check-ins when the service is unavailable.
+export default requireOptionalNativeModule('Heartbeat');

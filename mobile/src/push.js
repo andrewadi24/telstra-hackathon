@@ -1,12 +1,11 @@
+import { isRunningInExpoGo } from 'expo';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { api } from './tripClient';
 
-// Push alerts from the server (backend/app/alerts.py). They travel server -> Expo -> Google (FCM) -> phone,
-// and expo-notifications shows them. Android only: off Android, or in a build made before the library was
-// added, everything here does nothing.
+// Expo delivers these server alerts to native Android builds via FCM.
 function load() {
-  if (Platform.OS !== 'android') return null;
+  if (Platform.OS !== 'android' || isRunningInExpoGo()) return null;
   try {
     return require('expo-notifications');
   } catch {
@@ -90,8 +89,11 @@ export async function dismissGroupAlerts() {
   if (!Notifications) return;
   try {
     const shown = await Notifications.getPresentedNotificationsAsync();
-    await Promise.all(shown.filter(item => item.request.content.data?.groupId)
-      .map(item => Notifications.dismissNotificationAsync(item.request.identifier)));
+    const tripAlerts = shown.filter(item => {
+      const data = item.request.content.data;
+      return data?.groupId || data?.type === 'emergency_contact';
+    });
+    await Promise.all(tripAlerts.map(item => Notifications.dismissNotificationAsync(item.request.identifier)));
   } catch {
     // Nothing to do: the user can still swipe them away.
   }

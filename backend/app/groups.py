@@ -10,7 +10,7 @@ import uuid
 from flask import Blueprint, g, jsonify
 from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
-from .alerts import EMERGENCY_CONTACT, carry_over, first_missed_deadline, preserve_missed_deadline
+from .alerts import carry_over, first_missed_deadline, preserve_missed_deadline
 from .authentication import json_body, login_required, normalize_phone
 from .db import db, now_ms
 from .status import (MINUTE, UNAVAILABLE, check_in_due, signal_tier, status_and_issues, trip_state,
@@ -121,9 +121,13 @@ def member_json(group, member, now):
                  "charging": flag_json(member["charging"]),
                  "lowPowerMode": flag_json(member["low_power_mode"]),
                  "signalSource": member["signal_source"]}
-    return {"phone": member["phone"], "name": member["name"], "status": status, "issues": issues,
-            "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"],
-            "signal": member["signal"] or UNAVAILABLE, "location": location, "telemetry": telemetry}
+    details = {"phone": member["phone"], "name": member["name"], "status": status, "issues": issues,
+               "lastCheckInAt": member["last_check_in_at"], "battery": member["battery"],
+               "signal": member["signal"] or UNAVAILABLE, "location": location, "telemetry": telemetry}
+    if member["last_reconnected_at"] is not None:
+        details["lastCheckInRecovery"] = {"missedSince": member["last_missed_since"],
+                                          "reconnectedAt": member["last_reconnected_at"]}
+    return details
 
 
 def new_join_code(q):
@@ -136,8 +140,7 @@ def new_join_code(q):
 def remove_from_group(q, group_id, phone):
     q("DELETE FROM trip_members WHERE group_id=? AND phone=?", (group_id, phone))
     q("DELETE FROM trip_alerts WHERE group_id=? AND phone=?", (group_id, phone))
-    q("""DELETE FROM push_outbox WHERE group_id=? AND (phone=? OR (recipient=? AND type!=?))""",
-      (group_id, phone, phone, EMERGENCY_CONTACT))
+    q("DELETE FROM push_outbox WHERE group_id=? AND (phone=? OR recipient=?)", (group_id, phone, phone))
 
 
 # ---------- My groups ----------
@@ -249,7 +252,11 @@ def set_check_in_interval(group_id):
             members = q("SELECT * FROM trip_members WHERE group_id=?", (group_id,)).fetchall()
             for member in members:
                 previous = first_missed_deadline(group, member, now)
-                preserve_missed_deadline(q, updated, member, previous, now)
+                was_since = unreachable_since(group, member, now)
+                still_since = unreachable_since(updated, member, now)
+                preserve_missed_deadline(q, updated, member, previous, still_since, now)
+                if was_since is not None and still_since is not None:
+                    carry_over(q, group_id, member["phone"], was_since, still_since)
         return jsonify(group_json(updated))
 
 
@@ -298,6 +305,7 @@ def check_in(group_id):
         observed = max(group["started_at"], server_time(clean_time(data.get("observedAt")), sent_at, now))
         was_unreachable_since = unreachable_since(group, member, now)
         previous_deadline = first_missed_deadline(group, member, now)
+        check_in_advanced = observed > member["last_check_in_at"]
 
         if observed >= member["last_check_in_at"]:
             q("""UPDATE trip_members SET last_check_in_at=?, battery=?, signal=?, signal_source=?,
@@ -320,10 +328,13 @@ def check_in(group_id):
         if now <= check_in_due(group, member):  # On time again, so any excuse for downtime is over.
             q("UPDATE trip_members SET excused_until=NULL WHERE group_id=? AND phone=?", (group_id, g.phone))
             member = get_member(q, group_id, g.phone)
-        preserve_missed_deadline(q, group, member, previous_deadline, now)
         still_since = unreachable_since(group, member, now)
+        preserve_missed_deadline(q, group, member, previous_deadline, still_since, now)
         if was_unreachable_since is not None and still_since is not None:
             carry_over(q, group_id, g.phone, was_unreachable_since, still_since)
+        if check_in_advanced and previous_deadline is not None and still_since is None:
+            q("""UPDATE trip_members SET last_missed_since=?, last_reconnected_at=?
+                 WHERE group_id=? AND phone=?""", (previous_deadline, now, group_id, g.phone))
     minutes = group["check_in_minutes"]
     return jsonify(checkedInAt=observed, checkInMinutes=minutes,
                    nextCheckInDueAt=member["last_check_in_at"] + minutes * MINUTE)

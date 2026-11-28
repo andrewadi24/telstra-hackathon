@@ -269,6 +269,7 @@ def test_only_a_check_in_taken_after_the_loss_clears_lost_connection(client, tri
 
 def test_missed_check_in_then_recovery(trip, clock):
     clock.forward(minutes=5, seconds=30)  # The last moment that is still on time.
+    missed_since = clock.now
     assert trip.member(trip.sam)["status"] == "ok"
 
     clock.forward(seconds=1)
@@ -276,8 +277,37 @@ def test_missed_check_in_then_recovery(trip, clock):
     assert trip.member(trip.sam)["issues"] == ["missed_check_in"]
 
     trip.check_in(trip.sam_auth)
-    assert trip.member(trip.sam)["status"] == "ok"
-    assert trip.member(trip.sam)["issues"] == []
+    sam = trip.member(trip.sam)
+    assert sam["status"] == "ok"
+    assert sam["issues"] == []
+    assert sam["lastCheckInRecovery"] == {"missedSince": missed_since, "reconnectedAt": clock.now}
+
+
+def test_queued_check_ins_keep_the_original_missed_deadline_when_contact_resumes(trip, clock):
+    missed_since = clock.now + 5 * MINUTE + 30_000
+    clock.forward(minutes=20)
+
+    trip.check_in(trip.sam_auth, observedAt=clock.now - 8 * MINUTE, sentAt=clock.now)
+    sam = trip.member(trip.sam)
+    assert sam["issues"] == ["missed_check_in"]
+    assert "lastCheckInRecovery" not in sam
+
+    trip.check_in(trip.sam_auth, observedAt=clock.now - 2 * MINUTE, sentAt=clock.now)
+    expected = {"missedSince": missed_since, "reconnectedAt": clock.now}
+    sam = trip.member(trip.sam)
+    assert sam["status"] == "ok"
+    assert sam["lastCheckInAt"] == clock.now - 2 * MINUTE
+    assert sam["lastCheckInRecovery"] == expected
+    assert "lastCheckInRecovery" not in trip.member(trip.andrew)
+
+    clock.forward(minutes=1)
+    trip.check_in(trip.sam_auth)
+    assert trip.member(trip.sam)["lastCheckInRecovery"] == expected
+
+    next_miss = clock.now + 5 * MINUTE + 30_000
+    clock.forward(minutes=6)
+    trip.check_in(trip.sam_auth)
+    assert trip.member(trip.sam)["lastCheckInRecovery"] == {"missedSince": next_miss, "reconnectedAt": clock.now}
 
 
 def test_several_issues_at_once(client, trip, clock):
@@ -476,4 +506,4 @@ def test_an_old_database_gains_the_telemetry_columns(tmp_path):
     with database.transaction() as q:
         columns = {row["name"] for row in q("PRAGMA table_info(trip_members)").fetchall()}
     assert {"signal_source", "telephony", "charging", "low_power_mode", "location_accuracy",
-            "excused_until"} <= columns
+            "excused_until", "first_missed_at", "last_missed_since", "last_reconnected_at"} <= columns

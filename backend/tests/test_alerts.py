@@ -1,10 +1,12 @@
 """Push alerts for members who cannot be reached, and the push-token routes."""
+from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
 import requests
 
 from app.alerts import check_trips
+from app.push import queue
 
 ANDREW_DEVICE, SAM_DEVICE = "ExponentPushToken[andrew-1]", "ExponentPushToken[sam-1]"
 WEBHOOK = "/api/webhooks/telstra_loss_of_connectivity"
@@ -121,6 +123,102 @@ def test_two_minutes_later_the_group_is_told(trip, clock, check, devices, expo):
 
     sam_goes_quiet(trip, clock, minutes=10)
     assert check() == []  # Nothing more after the group alert.
+
+
+def test_long_silence_alerts_only_the_leader_with_contact_details(client, trip, register, clock, check, devices, expo):
+    _, priya_auth = register("0400 000 003", "Priya Nair")
+    client.post("/api/groups/join", headers=priya_auth, json={"joinCode": trip.join_code})
+    client.post("/api/me/push-token", headers=priya_auth, json={"token": "ExponentPushToken[priya-1]"})
+    _, contact_auth = register("0400 000 004", "Taylor Lee")
+    client.post("/api/me/push-token", headers=contact_auth, json={"token": "ExponentPushToken[contact-1]"})
+    client.patch("/api/me", headers=trip.sam_auth, json={
+        "emergencyContactName": "Taylor Lee", "emergencyContactPhone": "0400 000 004",
+    })
+    started = clock.now
+    original_deadline = started + 5 * 60_000 + 30_000
+
+    sam_goes_quiet(trip, clock, minutes=35)
+    trip.check_in(priya_auth)
+    # A queued sample moves the live deadline but Sam is still unreachable.
+    trip.check_in(trip.sam_auth, observedAt=started + 8 * 60_000, sentAt=clock.now)
+    clock.forward(seconds=29)
+    assert check() == [(trip.id, trip.sam, "reminder"), (trip.id, trip.sam, "group")]
+    assert all("Taylor Lee" not in message["body"] for message in expo)
+    expo.clear()
+
+    clock.forward(seconds=1)
+    assert check() == [(trip.id, trip.sam, "leader_escalation")]
+    [message] = expo
+    assert message["to"] == ANDREW_DEVICE
+    assert message["title"] == "Sam Lee is still unreachable"
+    expected_time = datetime.fromtimestamp(original_deadline / 1000, UTC).strftime("%d %b %H:%M UTC")
+    assert message["body"].splitlines() == ["Blue Mountains", f"Unreachable since {expected_time}",
+                                            "Emergency contact: Taylor Lee (+61400000004)"]
+    assert message["data"] == {"groupId": trip.id, "phone": trip.sam, "type": "leader_escalation"}
+    assert message["channelId"] == "group-alerts"
+    trip.check_in(trip.sam_auth, observedAt=started + 10 * 60_000, sentAt=clock.now)
+    assert check() == []
+    assert len(expo) == 1
+
+
+def test_leader_escalation_waits_for_a_registered_device_and_handles_missing_contact(client, trip, clock, check, expo):
+    sam_goes_quiet(trip, clock, minutes=36)
+    assert check() == [(trip.id, trip.sam, "reminder"), (trip.id, trip.sam, "group")]
+    assert expo == []
+
+    client.post("/api/me/push-token", headers=trip.andrew_auth, json={"token": ANDREW_DEVICE})
+    assert check() == [(trip.id, trip.sam, "leader_escalation")]
+    [message] = expo
+    assert message["to"] == ANDREW_DEVICE
+    assert message["body"].endswith("Emergency contact: phone number not set")
+
+
+def test_leader_escalation_is_dropped_if_the_hiker_recovers_before_retry(trip, clock, check, devices, flaky, outbox):
+    sam_goes_quiet(trip, clock, minutes=8)
+    check()
+    flaky.failure = 503
+    sam_goes_quiet(trip, clock, minutes=28)
+    assert check() == [(trip.id, trip.sam, "leader_escalation")]
+    assert [row["type"] for row in outbox() if row["ticket_id"] is None] == ["leader_escalation"]
+
+    trip.check_in(trip.sam_auth)
+    flaky.failure = None
+    clock.forward(seconds=15)
+    assert check() == []
+    assert all(message["data"]["type"] != "leader_escalation" for message in flaky.accepted)
+    assert all(row["type"] != "leader_escalation" for row in outbox())
+
+
+def test_network_loss_alone_can_trigger_leader_escalation(client, trip, clock, check, devices, expo):
+    client.put(f"{trip.url}/check-in-interval", headers=trip.andrew_auth, json={"checkInMinutes": 60})
+    clock.forward(seconds=1)
+    client.post(f"{WEBHOOK}?group={trip.id}", json={"phone": trip.sam})
+    assert check() == [(trip.id, trip.sam, "reminder")]
+
+    clock.forward(minutes=29, seconds=59)
+    assert check() == [(trip.id, trip.sam, "group")]
+    assert trip.member(trip.sam)["issues"] == ["lost_connection"]
+    clock.forward(seconds=1)
+    assert check() == [(trip.id, trip.sam, "leader_escalation")]
+    assert expo[-1]["to"] == ANDREW_DEVICE
+
+
+def test_queued_direct_to_contact_pushes_from_the_previous_version_are_dropped(
+    app, trip, client, clock, check, register, expo, outbox
+):
+    contact, auth = register("0400 000 004", "Taylor Lee")
+    token = "ExponentPushToken[contact-1]"
+    client.post("/api/me/push-token", headers=auth, json={"token": token})
+    client.patch("/api/me", headers=trip.sam_auth, json={"emergencyContactPhone": contact})
+    deadline = clock.now + 330_000
+    sam_goes_quiet(trip, clock, minutes=36)
+    with app.extensions["db"].transaction() as q:
+        queue(q, (trip.id, trip.sam, "emergency_contact", deadline), contact,
+              {"to": token, "data": {"type": "emergency_contact"}}, clock.now)
+
+    check()
+    assert expo == []
+    assert outbox() == []
 
 
 def test_a_new_problem_after_a_check_in_alerts_again(client, trip, clock, check, devices, expo):

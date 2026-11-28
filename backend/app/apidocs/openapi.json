@@ -3,7 +3,7 @@
   "info": {
     "title": "Trip Safety API",
     "version": "0.2",
-    "description": "Flask backend for the group hiking safety app.\n\n**Logging in:** register or log in under *Auth*. Both return a `token`. Click **Authorize** and paste it; it is then sent as `Authorization: Bearer <token>`. The server works out who you are from the token. Everyone is identified by their **phone number** (stored as +61…).\n\n**Status:** each member of a trip in progress is `ok` or has a `warning`. A warning comes with `issues`:\n\n| Issue | Rule | Push alert? |\n|---|---|---|\n| `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |\n| `missed_check_in` | The last check-in is older than `checkInMinutes` plus 30 seconds (longer just after a server restart, see below) | Yes |\n| `low_battery` | The last reported battery was 15% or less | No |\n| `weak_signal` | The last check-in reported `weak` or `none` signal | No |\n\nA member has no status (`null`) when the trip has not started or has ended. The whole rule book is `app/status.py`.\n\n**Push alerts** (`app/alerts.py`): when a member cannot be reached, they get \"Please check in\" straight away, and the rest of the group is told 2 minutes later. A push that Expo cannot take is retried with growing pauses, for up to 6 hours and only while the problem it reports is still there. Expo's receipts are checked 15 minutes after sending (`app/push.py`). When the server starts, a member whose check-in fell due while it was down, or falls due in its first 2 minutes, has until the end of those 2 minutes before counting as missed.\n\n**Times** are Unix milliseconds. **Errors** are always JSON: `{\"error\": \"what went wrong\"}`."
+    "description": "Flask backend for the group hiking safety app.\n\n**Logging in:** register or log in under *Auth*. Both return a `token`. Click **Authorize** and paste it; it is then sent as `Authorization: Bearer <token>`. The server works out who you are from the token. Everyone is identified by their **phone number** (stored as +61…).\n\n**Status:** each member of a trip in progress is `ok` or has a `warning`. A warning comes with `issues`:\n\n| Issue | Rule | Push alert? |\n|---|---|---|\n| `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |\n| `missed_check_in` | The last check-in is older than `checkInMinutes` plus 30 seconds (longer just after a server restart, see below) | Yes |\n| `low_battery` | The last reported battery was 15% or less | No |\n| `weak_signal` | The last check-in reported `weak` or `none` signal | No |\n\nA member has no status (`null`) when the trip has not started or has ended. The whole rule book is `app/status.py`.\n\n**Push alerts** (`app/alerts.py`): when a member cannot be reached, they get \"Please check in\" straight away, and the rest of the group is told 2 minutes later. After 30 minutes of unreachability, the trip leader gets the hiker's name, group, when they became unreachable (UTC), and their saved emergency contact. A push that Expo cannot take is retried with growing pauses, for up to 6 hours and only while the problem it reports is still there. Expo's receipts are checked 15 minutes after sending (`app/push.py`). When the server starts, a member whose check-in fell due while it was down, or falls due in its first 2 minutes, has until the end of those 2 minutes before counting as missed.\n\n**Times** are Unix milliseconds. **Errors** are always JSON: `{\"error\": \"what went wrong\"}`."
   },
   "servers": [
     {
@@ -1776,6 +1776,21 @@
             "type": "integer",
             "nullable": true,
             "description": "Unix ms: when the phone took its newest check-in. Starting the trip counts as a check-in."
+          },
+          "lastCheckInRecovery": {
+            "type": "object",
+            "description": "The latest missed check-in that was resolved. Omitted until the first recovery.",
+            "required": ["missedSince", "reconnectedAt"],
+            "properties": {
+              "missedSince": {
+                "type": "integer",
+                "description": "Unix ms when the missed check-in began."
+              },
+              "reconnectedAt": {
+                "type": "integer",
+                "description": "Unix ms when the server received the check-in that resolved the incident."
+              }
+            }
           },
           "battery": {
             "type": "integer",

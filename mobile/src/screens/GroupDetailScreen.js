@@ -93,7 +93,8 @@ export function GroupDetailScreen({
   onOpenSetup,
 }) {
   const [statusFilter, setStatusFilter] = useState(null);
-  const [selectedMember, setSelectedMember] = useState(null);
+  const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const selectedMember = members.find(member => member.id === selectedMemberId);
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -258,12 +259,13 @@ export function GroupDetailScreen({
                       name={member.name}
                       initials={member.initials}
                       subtitle={formatListSubtitle(member)}
+                      recoveryNotice={member.recoveryNotice}
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}
                       showBadge={!groupId || state === 'in_progress'}
                       showDivider={index < visibleMembers.length - 1}
-                      onBadgePress={() => setSelectedMember(member)}
+                      onBadgePress={() => setSelectedMemberId(member.id)}
                     />
                   );
                 })}
@@ -281,7 +283,7 @@ export function GroupDetailScreen({
             : false
         }
         visible={Boolean(selectedMember)}
-        onClose={() => setSelectedMember(null)}
+        onClose={() => setSelectedMemberId(null)}
         onPing={onPingMember}
       />
     </View>

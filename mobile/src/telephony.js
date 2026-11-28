@@ -1,4 +1,5 @@
 import { PermissionsAndroid, Platform } from "react-native";
+import Telephony from "../modules/telephony";
 
 const PERMISSION = PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE;
 
@@ -6,7 +7,7 @@ const PERMISSION = PermissionsAndroid.PERMISSIONS.READ_PHONE_STATE;
 // so a denied prompt can never block joining or creating a group. After "Don't ask again" Android
 // answers instantly without showing a dialog, so calling this again is harmless.
 export async function ensureTelephonyPermission() {
-  if (Platform.OS !== "android") return false;
+  if (Platform.OS !== "android" || !Telephony) return false;
   try {
     if (await PermissionsAndroid.check(PERMISSION)) return true;
     const result = await PermissionsAndroid.request(PERMISSION, {
@@ -22,12 +23,11 @@ export async function ensureTelephonyPermission() {
   }
 }
 
-// One telephony snapshot, or null off Android or on any error. The native module is loaded lazily
-// so iOS and Expo Go builds do not crash on import.
+// One telephony snapshot, or null when the native reader is unavailable.
 export function readTelephony() {
-  if (Platform.OS !== "android") return null;
+  if (Platform.OS !== "android" || !Telephony) return null;
   try {
-    return require("../modules/telephony").default.getSnapshot();
+    return Telephony.getSnapshot();
   } catch {
     return null;
   }

@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo';
+import { requireOptionalNativeModule } from 'expo';
 
 /**
  * Functions:
@@ -15,4 +15,4 @@ import { requireNativeModule } from 'expo';
  * keeps the last reading after the radio is gone, so the module hides it. emergency_only keeps
  * its signal values.
  */
-export default requireNativeModule('Telephony');
+export default requireOptionalNativeModule('Telephony');

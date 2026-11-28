@@ -8,6 +8,7 @@ export function MemberListItem({
   name,
   initials,
   subtitle,
+  recoveryNotice,
   badgeVariant = 'good',
   badgeLabel,
   stale = false,
@@ -33,6 +34,7 @@ export function MemberListItem({
           </Text>
           {stale ? <AlertTriangleIcon size={13} color={colors.warn} /> : null}
         </View>
+        {recoveryNotice ? <Text style={styles.subtitle}>{recoveryNotice}</Text> : null}
       </View>
       {showBadge ? (
         <StatusBadge
@@ -50,7 +52,7 @@ export function MemberListItem({
         <Pressable
           onPress={onPress}
           accessibilityRole="button"
-          accessibilityLabel={`${name}, ${subtitle}${stale ? ', stale check-in' : ''}`}
+          accessibilityLabel={[name, subtitle, stale && 'stale check-in', recoveryNotice].filter(Boolean).join(', ')}
           style={({ pressed }) => [pressed && styles.pressed]}
         >
           {rowContent}

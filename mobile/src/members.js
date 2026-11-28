@@ -60,6 +60,11 @@ export function toMember(member, { selfPhone, leaderPhone, now = Date.now() }) {
   const { badgeVariant, summaryGroup } = badgeFor(member);
   const checkedIn = member.lastCheckInAt != null;
   const lastSeenMinutes = checkedIn ? Math.max(0, Math.floor((now - member.lastCheckInAt) / MINUTE)) : undefined;
+  const reconnectedAt = member.lastCheckInRecovery?.reconnectedAt;
+  const recoveryNotice = reconnectedAt == null ? null
+    : `Reconnected after a missed check-in · ${new Date(reconnectedAt).toLocaleString([], {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    })}`;
   const isSelf = member.phone === selfPhone;
   return {
     id: member.phone,
@@ -73,6 +78,7 @@ export function toMember(member, { selfPhone, leaderPhone, now = Date.now() }) {
     badgeVariant, summaryGroup,
     avatarStatus: summaryGroup,
     lastSeenMinutes,
+    recoveryNotice,
     subtitle: checkedIn ? '' : 'Not checked in yet',
     missedHeartbeats: member.issues.includes('missed_check_in') ? 1 : 0,
     reason: reasonText(member),

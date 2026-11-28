@@ -84,6 +84,29 @@ def test_a_silence_from_before_the_outage_is_alerted_at_once(running, clock, che
     assert running.member(running.sam)["issues"] == ["missed_check_in"]
 
 
+def test_restart_preserves_an_overdue_incident_when_a_late_heartbeat_moved_its_deadline(
+    client, trip, clock, check, restart, monkeypatch
+):
+    started = clock.now
+    clock.forward(minutes=5, seconds=31)
+    trip.check_in(trip.andrew_auth)
+    assert check() == reminders(trip, trip.sam)
+    clock.forward(seconds=9)
+    # The new deadline is 5:35, after the last worker scan, but the ongoing miss began at 5:30.
+    trip.check_in(trip.sam_auth, observedAt=started + 5_000, sentAt=clock.now)
+    assert trip.member(trip.sam)["issues"] == ["missed_check_in"]
+
+    assert restart(minutes=30, seconds=20) == 1  # Only Andrew's deadline gets restart grace.
+    assert trip.member(trip.sam)["issues"] == ["missed_check_in"]
+    client.post("/api/me/push-token", headers=trip.andrew_auth, json={"token": "ExponentPushToken[leader]"})
+    post = Mock(side_effect=lambda url, json, timeout: Mock(
+        status_code=200, json=lambda: {"data": [{"status": "ok"} for _ in json]}
+    ))
+    monkeypatch.setattr("app.push.requests.post", post)
+    assert check() == [(trip.id, trip.sam, "group"), (trip.id, trip.sam, "leader_escalation")]
+    assert post.call_args.kwargs["json"][-1]["data"]["type"] == "leader_escalation"
+
+
 def test_a_report_from_telstra_is_not_delayed(client, running, check, restart):
     restart(minutes=20)
     client.post(f"{WEBHOOK}?group={running.id}", json={"phone": running.sam})

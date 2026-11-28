@@ -171,10 +171,10 @@ export function GroupListScreen({
                 accessibilityLabel="Group code"
                 value={code}
                 onChangeText={setCode}
-                maxLength={6}
+                maxLength={8}
                 autoCapitalize="characters"
                 autoCorrect={false}
-                placeholder="6-character code"
+                placeholder="Enter group code"
                 placeholderTextColor={colors.textSecondary}
                 style={styles.input}
                 editable={!saving}

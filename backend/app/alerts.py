@@ -5,10 +5,7 @@ the issue lost_connection or missed_check_in:
 
   1. straight away  -> "reminder": a push to that member, asking them to check in
   2. 2 minutes later -> "group": a push to everyone else in the group
-
-Separately, after a check-in is 30 minutes overdue, alert the member's saved
-emergency contact on their registered devices. A network event alone does not
-start this clock. A contact with no eligible device is skipped for this incident.
+  3. 30 minutes later -> "leader_escalation": a push with details for the trip leader
 
 Each alert is recorded in trip_alerts, so it is raised once. A check-in ends the
 problem, and a later problem starts again from step 1. A late check-in that leaves
@@ -21,6 +18,7 @@ A server that was down could not receive check-ins, so on starting it gives the
 members affected a little longer before counting them as missed (excuse_downtime).
 """
 import threading
+from datetime import UTC, datetime
 
 from . import push
 from .status import MINUTE, check_in_deadline, trip_state, unreachable_since
@@ -29,10 +27,10 @@ CHECK_EVERY_SECONDS = 15
 # Time after the server starts for phones to send what they queued. The Android app retries every 30 s.
 STARTUP_GRACE = 2 * MINUTE
 LAST_RUN = "alerts_last_run"  # server_state key: when check_trips last ran, so the server was up.
+LEADER_ESCALATION = "leader_escalation"
+LONG_UNREACHABLE_AFTER = 30 * MINUTE
 # Alert type -> how long the member must have been unreachable.
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
-EMERGENCY_CONTACT = "emergency_contact"
-EMERGENCY_CONTACT_DELAY = 30 * MINUTE
 # Alert type -> its Android notification channel. The app creates both (mobile/src/push.js).
 ALERT_CHANNELS = {"reminder": "check-in-reminders", "group": "group-alerts"}
 
@@ -44,14 +42,15 @@ def check_trips(database, now):
         q("""INSERT INTO server_state (key, value) VALUES (?,?)
              ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (LAST_RUN, now))
         for group in running_trips(q):
-            members = q("""SELECT m.*, u.name, u.emergency_phone FROM trip_members m
+            members = q("""SELECT m.*, u.name, u.emergency_name, u.emergency_phone FROM trip_members m
                            JOIN hike_users u ON u.phone = m.phone
                            WHERE m.group_id = ?""", (group["id"],)).fetchall()
             # Only devices whose login is still valid get alerts.
             devices = q("""SELECT t.token, t.phone FROM hike_push_tokens t
                            JOIN trip_members m ON m.phone = t.phone
-                           JOIN hike_sessions s ON s.token_hash = t.session
+                           JOIN hike_sessions s ON s.token_hash = t.session AND s.phone = t.phone
                            WHERE m.group_id = ? AND s.expires_at > ?""", (group["id"], now)).fetchall()
+            leader_devices = [device for device in devices if device["phone"] == group["leader_phone"]]
             for member in members:
                 since = unreachable_since(group, member, now)
                 for alert_type in due_alerts(q, group, member, since, now):
@@ -59,8 +58,8 @@ def check_trips(database, now):
                     alert = (group["id"], member["phone"], alert_type, since)
                     for recipient, message in push_messages(group, member, alert_type, devices):
                         push.queue(q, alert, recipient, message, now)
-                if queue_emergency_contact(q, group, member, now):
-                    raised.append((group["id"], member["phone"], EMERGENCY_CONTACT))
+                if queue_leader_escalation(q, group, member, since, now, leader_devices):
+                    raised.append((group["id"], member["phone"], LEADER_ESCALATION))
     push.deliver(database, now, still_wanted)
     push.check_receipts(database, now)
     return raised
@@ -81,11 +80,13 @@ def excuse_downtime(database, now):
         last_run = q("SELECT value FROM server_state WHERE key=?", (LAST_RUN,)).fetchone()
         down_from = last_run["value"] if last_run else now
         for group in running_trips(q):
-            members = q("SELECT * FROM trip_members WHERE group_id=? AND excused_until IS NULL",
+            # A stored first miss means a late upload already moved the deadline during an active silence.
+            members = q("""SELECT * FROM trip_members
+                           WHERE group_id=? AND excused_until IS NULL AND first_missed_at IS NULL""",
                         (group["id"],)).fetchall()
             for member in members:
                 if down_from <= check_in_deadline(group, member) < quiet_until:
-                    q("UPDATE trip_members SET excused_until=?, first_missed_at=NULL WHERE group_id=? AND phone=?",
+                    q("UPDATE trip_members SET excused_until=? WHERE group_id=? AND phone=?",
                       (quiet_until, group["id"], member["phone"]))
                     excused += 1
     return excused
@@ -118,49 +119,46 @@ def due_alerts(q, group, member, since, now):
 
 
 def first_missed_deadline(group, member, now):
+    """The first missed deadline during the current period of unreachability."""
+    if member["first_missed_at"] is not None:
+        return member["first_missed_at"]
     deadline = check_in_deadline(group, member)
-    if now <= deadline:
-        return None
-    # Usually the current deadline suffices. A late check-in can move it while
-    # the member is still overdue, in which case keep the original deadline.
-    return deadline if member["first_missed_at"] is None else member["first_missed_at"]
+    return deadline if now > deadline else None
 
 
-def preserve_missed_deadline(q, group, member, previous_deadline, now):
-    """Carry the first miss across a deadline change only while still overdue."""
+def preserve_missed_deadline(q, group, member, previous_deadline, still_unreachable_since, now):
+    """Keep a missed deadline while either a missed check-in or a network loss is active."""
     deadline = check_in_deadline(group, member)
-    first = previous_deadline if now > deadline and previous_deadline != deadline else None
+    first = previous_deadline
+    if still_unreachable_since is None or (now > deadline and previous_deadline == deadline):
+        first = None  # The incident ended, or the current deadline already records its start.
     if first != member["first_missed_at"]:
         q("UPDATE trip_members SET first_missed_at=? WHERE group_id=? AND phone=?",
           (first, group["id"], member["phone"]))
 
 
-def contact_tokens(q, phone, now):
-    rows = q("""SELECT t.token FROM hike_push_tokens t
-                JOIN hike_users u ON u.phone=t.phone
-                JOIN hike_sessions s ON s.token_hash=t.session AND s.phone=t.phone
-                WHERE t.phone=? AND s.expires_at>?""", (phone, now))
-    return [row["token"] for row in rows]
-
-
-def queue_emergency_contact(q, group, member, now):
-    since = first_missed_deadline(group, member, now)
-    if since is None or now < since + EMERGENCY_CONTACT_DELAY:
+def queue_leader_escalation(q, group, member, since, now, devices):
+    if since is None or not devices:
+        return False  # A leader who registers later can still be alerted while the incident is active.
+    started_at = min(since, member["first_missed_at"] or since)
+    if now < started_at + LONG_UNREACHABLE_AFTER:
         return False
-    alert = (group["id"], member["phone"], EMERGENCY_CONTACT, since)
-    # Decide once even when there is no device. A later registration must not
-    # send an old alert to a newly added contact.
-    if not record_alert(q, alert, now) or not member["emergency_phone"]:
+    alert = (group["id"], member["phone"], LEADER_ESCALATION, since)
+    if not record_alert(q, alert, now):
         return False
-    tokens = contact_tokens(q, member["emergency_phone"], now)
-    for token in tokens:
-        # Use the existing Android channel. A groupId would open a member-only trip on tap.
-        message = {"to": token, "title": "Missed hiking check-in",
-                   "body": f"{member['name']} is overdue for a hiking check-in. Please try to reach them.",
-                   "data": {"type": EMERGENCY_CONTACT}, "sound": "default",
+
+    since_text = datetime.fromtimestamp(started_at / 1000, UTC).strftime("%d %b %H:%M UTC")
+    contact = member["emergency_phone"] or "phone number not set"
+    if member["emergency_name"]:
+        contact = f"{member['emergency_name']} ({contact})"
+    body = f"{group['name']}\nUnreachable since {since_text}\nEmergency contact: {contact}"
+    data = {"groupId": group["id"], "phone": member["phone"], "type": LEADER_ESCALATION}
+    for device in devices:
+        message = {"to": device["token"], "title": f"{member['name']} is still unreachable",
+                   "body": body, "data": data, "sound": "default",
                    "priority": "high", "channelId": ALERT_CHANNELS["group"]}
-        push.queue(q, alert, member["emergency_phone"], message, now)
-    return bool(tokens)
+        push.queue(q, alert, device["phone"], message, now)
+    return True
 
 
 def still_wanted(q, push_row, now):
@@ -169,23 +167,20 @@ def still_wanted(q, push_row, now):
     The problem it reports must still be there, so nobody is told "can't be reached" about someone
     who is back. The device must still belong to an eligible, logged-in recipient.
     """
+    if push_row["type"] == "emergency_contact":
+        return False  # Discard pending direct-to-contact pushes from older deployments.
     group = q("SELECT * FROM trip_groups WHERE id=?", (push_row["group_id"],)).fetchone()
     if not group or trip_state(group) != "in_progress":
         return False
-    member = q("""SELECT m.*, u.emergency_phone FROM trip_members m
-                  JOIN hike_users u ON u.phone=m.phone WHERE m.group_id=? AND m.phone=?""",
-               (push_row["group_id"], push_row["phone"])).fetchone()
-    if not member:
+    if push_row["type"] == LEADER_ESCALATION and push_row["recipient"] != group["leader_phone"]:
         return False
-    if push_row["type"] == EMERGENCY_CONTACT:
-        return (first_missed_deadline(group, member, now) == push_row["problem_since"]
-                and member["emergency_phone"] == push_row["recipient"]
-                and push_row["token"] in contact_tokens(q, push_row["recipient"], now))
-    if unreachable_since(group, member, now) != push_row["problem_since"]:
+    member = q("SELECT * FROM trip_members WHERE group_id=? AND phone=?",
+               (push_row["group_id"], push_row["phone"])).fetchone()
+    if not member or unreachable_since(group, member, now) != push_row["problem_since"]:
         return False
     return q("""SELECT 1 FROM hike_push_tokens t
                 JOIN trip_members m ON m.phone = t.phone
-                JOIN hike_sessions s ON s.token_hash = t.session
+                JOIN hike_sessions s ON s.token_hash = t.session AND s.phone = t.phone
                 WHERE t.token = ? AND t.phone = ? AND m.group_id = ? AND s.expires_at > ?""",
              (push_row["token"], push_row["recipient"], push_row["group_id"], now)).fetchone() is not None
 
@@ -195,12 +190,14 @@ def carry_over(q, group_id, phone, old_since, new_since):
 
     This happens when check-ins that were queued on the phone arrive late. Moving the records of the
     alerts already raised stops each late check-in from raising them all again, and keeps their
-    undelivered pushes wanted. Emergency-contact rows use the independent first missed deadline.
+    undelivered pushes wanted.
     """
+    if old_since == new_since:
+        return
     for table in ("trip_alerts", "push_outbox"):
         q(f"""UPDATE OR IGNORE {table} SET problem_since=?
-              WHERE group_id=? AND phone=? AND problem_since=? AND type!=?""",
-          (new_since, group_id, phone, old_since, EMERGENCY_CONTACT))
+              WHERE group_id=? AND phone=? AND problem_since=?""",
+          (new_since, group_id, phone, old_since))
 
 
 def push_messages(group, member, alert_type, devices):

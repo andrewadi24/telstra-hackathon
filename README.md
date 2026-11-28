@@ -41,6 +41,10 @@ Each member is `ok` or has a `warning` with a list of issues:
 | `low_battery` | The last reported battery was 15% or less | No |
 | `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
 
+After 30 minutes of unreachability, the trip leader's registered app devices receive a push with
+the hiker's name, group, when the phone became unreachable (UTC), and their saved emergency contact.
+After a missed check-in clears, the group shows when the hiker reconnected.
+
 A phone with no connection queues its check-ins and sends them later, so each one is dated by
 when the phone took it, not by when it arrived. The phone sends `observedAt` and `sentAt`, both on
 its own clock, so a wrong phone clock does not matter. A late check-in never replaces newer
