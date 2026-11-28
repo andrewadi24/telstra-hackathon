@@ -187,6 +187,8 @@ function buildMapHtml(initialCenter, initialState) {
                 ['get', 'level'],
                 'no_signal', '#FF5252',
                 'weak', '#FFBA3B',
+                'fair', '#92D5AC',
+                'unknown', '#929A96',
                 '#75DB9B'
               ],
               'line-width': 4.5,

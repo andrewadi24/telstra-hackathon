@@ -7,6 +7,12 @@ export const DEFAULT_CENTER = {
 };
 
 export const SIGNAL_META = {
+  unknown: {
+    label: 'Unknown coverage',
+    shortLabel: 'Unknown',
+    color: '#929A96',
+    rank: -1,
+  },
   good: {
     label: 'Good signal',
     shortLabel: 'Good',
@@ -182,23 +188,36 @@ export function buildNetworkZones(anchorCenter = DEFAULT_CENTER, members = [], u
   return zones;
 }
 
-function pointSignalLevel(point, zones) {
-  let worstLevel = 'good';
-  let worstRank = -1;
-  let matchedZone = null;
+function wrapLongitude(degrees) {
+  return ((degrees + 540) % 360) - 180;
+}
 
-  for (const zone of zones) {
-    const dist = haversineMeters(point, zone);
-    if (dist <= zone.radiusMeters) {
-      const rank = SIGNAL_META[zone.level]?.rank ?? 0;
-      if (rank > worstRank) {
-        worstRank = rank;
-        worstLevel = zone.level;
-        matchedZone = zone;
-      }
-    }
-  }
-  return { level: worstLevel, zone: matchedZone };
+function zoneCrossing(a, b, zone) {
+  // Project onto a local plane in metres, centred on this coverage circle.
+  const metresPerRadianEast = EARTH_RADIUS_M * Math.cos(toRad(zone.latitude));
+  const ax = metresPerRadianEast * toRad(wrapLongitude(a.longitude - zone.longitude));
+  const ay = EARTH_RADIUS_M * toRad(a.latitude - zone.latitude);
+  const dx = metresPerRadianEast * toRad(wrapLongitude(b.longitude - a.longitude));
+  const dy = EARTH_RADIUS_M * toRad(b.latitude - a.latitude);
+  const length = Math.hypot(dx, dy);
+  if (!length) return null;
+  const along = -(ax * dx + ay * dy) / length;
+  const across = (ax * dy - ay * dx) / length;
+  const halfChordSquared = zone.radiusMeters ** 2 - across ** 2;
+  if (halfChordSquared <= 0) return null;
+  const halfChord = Math.sqrt(halfChordSquared);
+  const from = Math.max(0, (along - halfChord) / length);
+  const to = Math.min(1, (along + halfChord) / length);
+  return from < to ? { zone, from, to } : null;
+}
+
+function pointAlong(a, b, fraction) {
+  if (fraction === 0) return a;
+  if (fraction === 1) return b;
+  return {
+    latitude: a.latitude + (b.latitude - a.latitude) * fraction,
+    longitude: wrapLongitude(a.longitude + wrapLongitude(b.longitude - a.longitude) * fraction),
+  };
 }
 
 /**
@@ -208,53 +227,62 @@ function pointSignalLevel(point, zones) {
 export function analyzeRouteSignal(routeCoords, zones) {
   if (!Array.isArray(routeCoords) || routeCoords.length < 2) {
     return {
-      status: 'clear',
+      status: 'unknown',
       deadzoneHits: [],
       weakHits: [],
       segments: [],
-      breakdown: { good: 1, fair: 0, weak: 0, no_signal: 0 },
+      breakdown: { good: 0, fair: 0, weak: 0, no_signal: 0, unknown: 0 },
     };
   }
 
   const deadzoneMap = new Map();
   const weakMap = new Map();
   const segments = [];
-  const totals = { good: 0, fair: 0, weak: 0, no_signal: 0 };
+  const totals = { good: 0, fair: 0, weak: 0, no_signal: 0, unknown: 0 };
   let totalMeters = 0;
 
   for (let i = 0; i < routeCoords.length - 1; i += 1) {
     const a = routeCoords[i];
     const b = routeCoords[i + 1];
     const stepMeters = haversineMeters(a, b);
-    const mid = {
-      latitude: (a.latitude + b.latitude) / 2,
-      longitude: (a.longitude + b.longitude) / 2,
-    };
-    const { level, zone } = pointSignalLevel(mid, zones);
-    totals[level] = (totals[level] ?? 0) + stepMeters;
+    if (!stepMeters) continue;
     totalMeters += stepMeters;
+    const crossings = zones.map(zone => zoneCrossing(a, b, zone)).filter(Boolean);
+    const cuts = [...new Set([0, 1, ...crossings.flatMap(({ from, to }) => [from, to])])]
+      .sort((left, right) => left - right);
+    crossings.sort((left, right) => SIGNAL_META[right.zone.level].rank - SIGNAL_META[left.zone.level].rank);
 
-    if (level === 'no_signal' && zone) deadzoneMap.set(zone.id, zone);
-    if (level === 'weak' && zone) weakMap.set(zone.id, zone);
+    for (const { zone } of crossings) {
+      if (zone.level === 'no_signal') deadzoneMap.set(zone.id, zone);
+      if (zone.level === 'weak') weakMap.set(zone.id, zone);
+    }
 
-    const prev = segments[segments.length - 1];
-    if (prev && prev.level === level) {
-      prev.coordinates.push(b);
-    } else {
-      segments.push({ level, coordinates: [a, b] });
+    for (let j = 1; j < cuts.length; j += 1) {
+      const from = cuts[j - 1];
+      const to = cuts[j];
+      const middle = (from + to) / 2;
+      const level = crossings.find(crossing => crossing.from < middle && middle < crossing.to)
+        ?.zone.level ?? 'unknown';
+      totals[level] += (to - from) * stepMeters;
+      const end = pointAlong(a, b, to);
+      const prev = segments[segments.length - 1];
+      if (prev?.level === level) {
+        prev.coordinates.push(end);
+      } else {
+        segments.push({ level, coordinates: [pointAlong(a, b, from), end] });
+      }
     }
   }
 
   const deadzoneHits = Array.from(deadzoneMap.values());
   const weakHits = Array.from(weakMap.values());
-  const status = deadzoneHits.length > 0 ? 'deadzone' : weakHits.length > 0 ? 'weak' : 'clear';
-  const denom = totalMeters > 0 ? totalMeters : 1;
-  const breakdown = {
-    good: totals.good / denom,
-    fair: totals.fair / denom,
-    weak: totals.weak / denom,
-    no_signal: totals.no_signal / denom,
-  };
+  let status = 'clear';
+  if (deadzoneHits.length) status = 'deadzone';
+  else if (weakHits.length) status = 'weak';
+  else if (totals.unknown || !totalMeters) status = 'unknown';
+  const breakdown = Object.fromEntries(
+    Object.entries(totals).map(([level, meters]) => [level, meters / (totalMeters || 1)])
+  );
 
   return { status, deadzoneHits, weakHits, segments, breakdown };
 }

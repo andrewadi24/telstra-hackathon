@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify
+from flask import Blueprint, current_app, jsonify
 import requests
 
 api = Blueprint("api", __name__)
@@ -19,10 +19,14 @@ def telstra_loss_of_connectivity():
 
 @api.get("/location/<phone_number>")
 def one_location(phone_number):
+    token = current_app.config["TELSTRA_LOCATION_TOKEN"]
+    if not token:
+        return jsonify(error="Telstra location lookup is not configured."), 503
+
     headers = {
         'Accept': '*/*',
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer 0VhQSenPw0wcTmUjCNEFn7K5jk1Y',
+        'Authorization': f'Bearer {token}',
         'x-correlator': 'b4333c46-49c0-4f62-80d7-f0ef930f1c46',
     }
 
@@ -32,16 +36,15 @@ def one_location(phone_number):
         },
     }
 
-    response = requests.post(
-        'https://prod.okapi.ogw.evolve.okapi.telstra.com/telstradev/v1/sandbox/location-retrieval/retrieve',
-        headers=headers,
-        json=json_data,
-    )
-
     try:
+        response = requests.post(
+            'https://prod.okapi.ogw.evolve.okapi.telstra.com/telstradev/v1/sandbox/location-retrieval/retrieve',
+            headers=headers,
+            json=json_data,
+            timeout=5,
+        )
         return jsonify(response.json()), response.status_code
-
     except requests.exceptions.JSONDecodeError:
-        return jsonify({"error": "Invalid JSON returned from upstream API", "raw": response.text}), 502
-    except requests.exceptions.RequestException as e:
-        return jsonify({"error": "Failed to connect to Telstra API", "details": str(e)}), 502
+        return jsonify(error="Telstra returned an invalid location response."), 502
+    except requests.exceptions.RequestException:
+        return jsonify(error="Failed to connect to Telstra API."), 502

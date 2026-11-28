@@ -21,13 +21,13 @@ import threading
 from datetime import UTC, datetime
 
 from . import push
+from .push import LEADER_ESCALATION
 from .status import MINUTE, check_in_deadline, trip_state, unreachable_since
 
 CHECK_EVERY_SECONDS = 15
 # Time after the server starts for phones to send what they queued. The Android app retries every 30 s.
 STARTUP_GRACE = 2 * MINUTE
 LAST_RUN = "alerts_last_run"  # server_state key: when check_trips last ran, so the server was up.
-LEADER_ESCALATION = "leader_escalation"
 LONG_UNREACHABLE_AFTER = 30 * MINUTE
 # Alert type -> how long the member must have been unreachable.
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
@@ -109,13 +109,19 @@ def due_alerts(q, group, member, since, now):
     """
     if since is None:
         return []
+    started_at = incident_start(member, since)
     due = []
     for alert_type, delay in ALERT_DELAYS.items():
-        if now < since + delay:
+        if now < started_at + delay:
             continue
         if record_alert(q, (group["id"], member["phone"], alert_type, since), now):
             due.append(alert_type)
     return due
+
+
+def incident_start(member, since):
+    first_miss = member["first_missed_at"]
+    return since if first_miss is None else min(since, first_miss)
 
 
 def first_missed_deadline(group, member, now):
@@ -140,11 +146,11 @@ def preserve_missed_deadline(q, group, member, previous_deadline, still_unreacha
 def queue_leader_escalation(q, group, member, since, now, devices):
     if since is None or not devices:
         return False  # A leader who registers later can still be alerted while the incident is active.
-    started_at = min(since, member["first_missed_at"] or since)
+    started_at = incident_start(member, since)
     if now < started_at + LONG_UNREACHABLE_AFTER:
         return False
     alert = (group["id"], member["phone"], LEADER_ESCALATION, since)
-    if not record_alert(q, alert, now):
+    if not record_alert(q, alert, now) and not push.allow_escalation_on_replacement(q, alert):
         return False
 
     since_text = datetime.fromtimestamp(started_at / 1000, UTC).strftime("%d %b %H:%M UTC")
