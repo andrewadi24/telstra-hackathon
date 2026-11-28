@@ -49,6 +49,13 @@ function buildMapHtml(initialCenter, initialState) {
       border: 3px solid #FFFFFF;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
     }
+    .sim-hiker {
+      width: 30px;
+      height: 30px;
+      border: 3px solid #FFFFFF;
+      color: #FFFFFF;
+      font-size: 9px;
+    }
     .maplibregl-popup-content {
       background: #1B211D;
       color: #E6ECE8;
@@ -99,6 +106,7 @@ function buildMapHtml(initialCenter, initialState) {
       var startMarker = null;
       var destMarker = null;
       var userMarker = null;
+      var hikerMarker = null;
       var coverage = null; // sent once from React Native, kept for style changes
 
       var map = new maplibregl.Map({
@@ -301,13 +309,35 @@ function buildMapHtml(initialCenter, initialState) {
           userMarker = null;
         }
 
+        var hiker = state.simulatedHiker;
+        if (hiker) {
+          if (!hikerMarker) {
+            var hEl = document.createElement('div');
+            hEl.className = 'pin-badge sim-hiker';
+            hEl.textContent = 'SIM';
+            hikerMarker = new maplibregl.Marker({ element: hEl })
+              .setLngLat([hiker.longitude, hiker.latitude])
+              .addTo(map);
+          } else {
+            hikerMarker.setLngLat([hiker.longitude, hiker.latitude]);
+          }
+          hikerMarker.getElement().style.background =
+            hiker.status === 'gap' ? '#D92D20' : '#12804A';
+        } else if (hikerMarker) {
+          hikerMarker.remove();
+          hikerMarker = null;
+        }
+
         if (state.cameraRequest && state.cameraRequest.id !== lastCameraId) {
           lastCameraId = state.cameraRequest.id;
           var cam = state.cameraRequest;
           if (Array.isArray(cam.bounds) && cam.bounds.length >= 2) {
             var bounds = new maplibregl.LngLatBounds();
             cam.bounds.forEach(function (b) { bounds.extend([b.longitude, b.latitude]); });
-            map.fitBounds(bounds, { padding: { top: 80, bottom: 80, left: 48, right: 64 }, maxZoom: 16 });
+            map.fitBounds(bounds, {
+              padding: cam.padding || { top: 80, bottom: 80, left: 48, right: 64 },
+              maxZoom: 16
+            });
           } else if (typeof cam.latitude === 'number' && typeof cam.longitude === 'number') {
             map.easeTo({
               center: [cam.longitude, cam.latitude],
@@ -386,6 +416,7 @@ export function MapLibreView({
   startPoint = null,
   destinationPoint = null,
   userLocation = null,
+  simulatedHiker = null,
   cameraRequest = null,
   onMapTap,
   onUserPan,
@@ -405,6 +436,7 @@ export function MapLibreView({
         startPoint,
         destinationPoint,
         userLocation,
+        simulatedHiker,
         cameraRequest,
       }),
     [reloadNonce]
@@ -419,6 +451,7 @@ export function MapLibreView({
       startPoint,
       destinationPoint,
       userLocation,
+      simulatedHiker,
       cameraRequest,
     }),
     [
@@ -429,6 +462,7 @@ export function MapLibreView({
       startPoint,
       destinationPoint,
       userLocation,
+      simulatedHiker,
       cameraRequest,
     ]
   );

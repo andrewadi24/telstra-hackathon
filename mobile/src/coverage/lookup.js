@@ -42,6 +42,25 @@ function inMultiPolygon(polygons, x, y) {
   );
 }
 
+// The position `meters` along a route, held at the start or end if it is outside the route.
+export function pointAlong(route, meters) {
+  let remaining = Math.max(0, meters);
+  for (let i = 0; i < route.length - 1; i += 1) {
+    const a = route[i];
+    const b = route[i + 1];
+    const length = haversineMeters(a, b);
+    if (length > 0 && remaining <= length) {
+      const t = remaining / length;
+      return {
+        latitude: a.latitude + (b.latitude - a.latitude) * t,
+        longitude: a.longitude + (b.longitude - a.longitude) * t,
+      };
+    }
+    remaining -= length;
+  }
+  return route[route.length - 1];
+}
+
 /**
  * `bbox` is [minLon, minLat, maxLon, maxLat]. `gaps` and `fiveG` are the built GeoJSON layers.
  *

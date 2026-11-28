@@ -24,6 +24,8 @@ import {
   COVERAGE_STATUS,
   coverageAt,
 } from '../coverage';
+import { DEMO_WALK_BOUNDS } from '../coverage/demoWalk';
+import { useDemoWalk } from '../coverage/useDemoWalk';
 import {
   DEFAULT_CENTER,
   fetchWalkingRoute,
@@ -66,6 +68,7 @@ export function MapsScreen() {
   const [showCoverage, setShowCoverage] = useState(true);
   const [show5g, setShow5g] = useState(true);
   const [tappedSpot, setTappedSpot] = useState(null);
+  const demo = useDemoWalk();
   const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
 
@@ -409,6 +412,22 @@ export function MapsScreen() {
     setPickMode(null);
   }
 
+  function handleToggleDemo() {
+    if (demo.hiker) {
+      demo.stop();
+      return;
+    }
+    // A planned route or the follow-me camera would pull the map away from the walk.
+    handleClearRoute();
+    setFollowSelf(false);
+    setTappedSpot(null);
+    requestCamera({
+      bounds: DEMO_WALK_BOUNDS,
+      padding: { top: 200, bottom: 100, left: 48, right: 72 },
+    });
+    demo.start();
+  }
+
   function handleMapTap(coord) {
     if (!pickMode) {
       setTappedSpot(coord);
@@ -495,10 +514,11 @@ export function MapsScreen() {
           coverage={COVERAGE_LAYERS}
           showCoverage={showCoverage}
           show5g={show5g}
-          routeSegments={routeData?.analysis?.segments ?? []}
+          routeSegments={demo.hiker ? demo.segments : routeData?.analysis?.segments ?? []}
           startPoint={startPoint}
           destinationPoint={destinationPoint}
           userLocation={userLocation}
+          simulatedHiker={demo.hiker}
           cameraRequest={cameraRequest}
           onMapTap={handleMapTap}
           onUserPan={() => setFollowSelf(false)}
@@ -512,7 +532,7 @@ export function MapsScreen() {
                 {show5g ? <LegendItem color={COVERAGE_STATUS['5g'].color} label="5G" /> : null}
                 <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
               </View>
-              {readout ? (
+              {readout && !demo.hiker ? (
                 <View style={styles.legendRow}>
                   <Text style={styles.readoutText}>
                     {tappedSpot ? 'Tapped spot' : 'You are here'}:{' '}
@@ -533,6 +553,21 @@ export function MapsScreen() {
               <Text style={styles.legendNote}>
                 Modelled Telstra outdoor coverage, {COVERAGE_AREA.referenceDate}. Not measured.
                 Source: ACCC, CC BY 2.5 AU.
+              </Text>
+            </View>
+          ) : null}
+
+          {demo.hiker ? (
+            <View style={[styles.demoCard, { borderColor: COVERAGE_STATUS[demo.hiker.status].color }]}>
+              <Text style={styles.demoTag}>
+                SIMULATION, not your location · {formatDistance(demo.meters)} of{' '}
+                {formatDistance(demo.totalMeters)}
+                {demo.finished ? ' · finished' : ''}
+              </Text>
+              <Text style={[styles.demoStatus, { color: COVERAGE_STATUS[demo.hiker.status].color }]}>
+                {demo.hiker.status === 'gap'
+                  ? 'Hiker is in a predicted dead zone'
+                  : `Hiker: ${COVERAGE_STATUS[demo.hiker.status].label}`}
               </Text>
             </View>
           ) : null}
@@ -637,6 +672,26 @@ export function MapsScreen() {
             size={21}
             color={followSelf ? colors.surface : colors.textPrimary}
           />
+        </Pressable>
+
+        <Pressable
+          onPress={handleToggleDemo}
+          accessibilityRole="button"
+          accessibilityLabel={demo.hiker ? 'Stop the simulated walk' : 'Start a simulated walk'}
+          style={({ pressed }) => [
+            styles.demoBtn,
+            demo.hiker && styles.locationBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <MaterialIcons
+            name={demo.hiker ? 'stop' : 'directions-walk'}
+            size={20}
+            color={demo.hiker ? colors.surface : colors.textPrimary}
+          />
+          <Text style={demo.hiker ? styles.pillTextActive : styles.pillText}>
+            {demo.hiker ? 'Stop demo' : 'Demo walk'}
+          </Text>
         </Pressable>
       </View>
 
@@ -1076,6 +1131,37 @@ const styles = StyleSheet.create({
   locationBtnActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
+  },
+  demoBtn: {
+    position: 'absolute',
+    left: 72,
+    bottom: 34,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 21, 17, 0.92)',
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  demoCard: {
+    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    borderWidth: 2,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  demoTag: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  demoStatus: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   pickBanner: {
     backgroundColor: 'rgba(15, 21, 17, 0.94)',
