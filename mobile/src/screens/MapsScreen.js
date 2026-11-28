@@ -21,7 +21,6 @@ import { MapLibreView } from '../components';
 import {
   analyzeRouteSignal,
   buildNetworkZones,
-  computeDeadzoneDetour,
   DEFAULT_CENTER,
   fetchWalkingRoute,
   formatCoordLabel,
@@ -61,7 +60,6 @@ export function MapsScreen() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
 
-  const [avoidDeadzones, setAvoidDeadzones] = useState(true);
   const [routeData, setRouteData] = useState(null);
   const [routing, setRouting] = useState(false);
 
@@ -338,22 +336,11 @@ export function MapsScreen() {
     let cancelled = false;
     async function computeRoute() {
       setRouting(true);
-      const detour = avoidDeadzones
-        ? computeDeadzoneDetour(startPoint, destinationPoint, zones)
-        : null;
-      const waypoints = detour
-        ? [startPoint, detour, destinationPoint]
-        : [startPoint, destinationPoint];
-
-      const fetched = await fetchWalkingRoute(waypoints);
+      const fetched = await fetchWalkingRoute([startPoint, destinationPoint]);
       if (cancelled || !fetched) return;
 
       const analysis = analyzeRouteSignal(fetched.coordinates, zones);
-      setRouteData({
-        ...fetched,
-        analysis,
-        usedDetour: Boolean(detour),
-      });
+      setRouteData({ ...fetched, analysis });
       setRouting(false);
 
       setFollowSelf(false);
@@ -371,7 +358,6 @@ export function MapsScreen() {
     startPoint?.longitude,
     destinationPoint?.latitude,
     destinationPoint?.longitude,
-    avoidDeadzones,
     zones,
     requestCamera,
   ]);
@@ -527,7 +513,7 @@ export function MapsScreen() {
     }
     return {
       tone: 'ok',
-      title: routeData.usedDetour ? 'Detour avoids deadzones' : 'Good signal along route',
+      title: 'Good signal along route',
     };
   }, [routeData]);
 
@@ -973,23 +959,6 @@ export function MapsScreen() {
                 </Text>
               </View>
               {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-              <Pressable
-                onPress={() => setAvoidDeadzones((v) => !v)}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  avoidDeadzones ? styles.avoidBtnActive : styles.avoidBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <MaterialIcons
-                  name="shield"
-                  size={16}
-                  color={avoidDeadzones ? colors.surface : colors.textPrimary}
-                />
-                <Text style={avoidDeadzones ? styles.avoidBtnActiveText : styles.avoidBtnText}>
-                  {avoidDeadzones ? 'Avoiding' : 'Avoid'}
-                </Text>
-              </Pressable>
             </View>
 
             {routeData.analysis?.breakdown ? (
@@ -1341,34 +1310,6 @@ const styles = StyleSheet.create({
   routeSubtitle: {
     color: colors.textSecondary,
     fontSize: 13,
-  },
-  avoidBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.containerHi,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnActive: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.primary,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnText: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  avoidBtnActiveText: {
-    color: colors.surface,
-    fontSize: 13,
-    fontWeight: '600',
   },
   signalBarTrack: {
     flexDirection: 'row',

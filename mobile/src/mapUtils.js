@@ -259,58 +259,6 @@ export function analyzeRouteSignal(routeCoords, zones) {
   return { status, deadzoneHits, weakHits, segments, breakdown };
 }
 
-function pointToSegmentMeters(p, a, b) {
-  const cosLat = Math.cos(toRad(a.latitude));
-  const ax = 0;
-  const ay = 0;
-  const bx = (b.longitude - a.longitude) * 111_320 * cosLat;
-  const by = (b.latitude - a.latitude) * 110_540;
-  const px = (p.longitude - a.longitude) * 111_320 * cosLat;
-  const py = (p.latitude - a.latitude) * 110_540;
-
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return Math.hypot(px, py);
-  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
-  return Math.hypot(px - t * dx, py - t * dy);
-}
-
-/**
- * Computes an intermediate waypoint outside any deadzone circle intersecting
- * the direct path between start and destination.
- */
-export function computeDeadzoneDetour(start, destination, zones) {
-  if (!start || !destination) return null;
-  const deadzones = zones.filter((z) => z.level === 'no_signal');
-  const blocking = deadzones.find(
-    (z) => pointToSegmentMeters(z, start, destination) < z.radiusMeters + 80
-  );
-  if (!blocking) return null;
-
-  const cosLat = Math.cos(toRad(blocking.latitude));
-  const dx = (destination.longitude - start.longitude) * 111_320 * cosLat;
-  const dy = (destination.latitude - start.latitude) * 110_540;
-  const len = Math.hypot(dx, dy) || 1;
-  // Perpendicular unit vector in meters.
-  const nx = -dy / len;
-  const ny = dx / len;
-  const offsetMeters = blocking.radiusMeters + 160;
-
-  const candidateA = {
-    latitude: blocking.latitude + (ny * offsetMeters) / 110_540,
-    longitude: blocking.longitude + (nx * offsetMeters) / (111_320 * cosLat),
-  };
-  const candidateB = {
-    latitude: blocking.latitude - (ny * offsetMeters) / 110_540,
-    longitude: blocking.longitude - (nx * offsetMeters) / (111_320 * cosLat),
-  };
-
-  const distA = haversineMeters(start, candidateA) + haversineMeters(candidateA, destination);
-  const distB = haversineMeters(start, candidateB) + haversineMeters(candidateB, destination);
-  return distA <= distB ? candidateA : candidateB;
-}
-
 export async function searchPlaces(query, nearCenter = DEFAULT_CENTER) {
   const trimmed = query.trim();
   if (trimmed.length < 2) return [];
