@@ -35,11 +35,12 @@ The Maps tab shows Telstra's **modelled** outdoor coverage as at 31 January 2026
 
 | On the map | Meaning |
 |---|---|
-| Red shading | No predicted 4G |
-| Purple tint (toggle with **5G**) | Predicted 5G |
-| Plain map inside the dashed box | Predicted 4G |
+| Red shading | Dead zone: no predicted 4G (including spots with 5G only) |
+| Plain map inside the dashed box | Predicted coverage |
 | Grey outside the box | No data |
-| Yellow dots | Telstra mobile sites (when zoomed in) |
+
+Corners of the shaded areas are rounded for drawing only, moving an edge by at most 40 m. Status
+lookups and route colouring use the exact shapes.
 
 Tap the map to read the status of a spot. A planned route turns red where no coverage is
 predicted. **Demo walk** replays a simulated hiker walking into a dead zone and back. It is for

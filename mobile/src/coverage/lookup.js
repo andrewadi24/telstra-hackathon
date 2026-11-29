@@ -62,28 +62,26 @@ export function pointAlong(route, meters) {
 }
 
 /**
- * `bbox` is [minLon, minLat, maxLon, maxLat]. `gaps` and `fiveG` are the built GeoJSON layers.
+ * `bbox` is [minLon, minLat, maxLon, maxLat]. `gaps` is the built GeoJSON layer of dead zones.
  *
- * A status is 'gap' (no predicted 4G), '4g', '5g' (4G and 5G) or 'unknown' (outside the data).
+ * A status is 'gap' (no predicted 4G), 'covered' or 'unknown' (outside the data).
  */
-export function createCoverage({ bbox, gaps, fiveG }) {
+export function createCoverage({ bbox, gaps }) {
   const [minLon, minLat, maxLon, maxLat] = bbox;
   const gapPolygons = prepare(gaps);
-  const fiveGPolygons = prepare(fiveG);
 
   function at({ latitude, longitude }) {
     const inside =
       longitude >= minLon && longitude <= maxLon && latitude >= minLat && latitude <= maxLat;
     if (!inside) return 'unknown';
-    // Gaps first: a spot with 5G but no 4G counts as a gap.
-    if (inMultiPolygon(gapPolygons, longitude, latitude)) return 'gap';
-    return inMultiPolygon(fiveGPolygons, longitude, latitude) ? '5g' : '4g';
+    // A spot with 5G but no 4G is part of the gaps layer, so it counts as a gap.
+    return inMultiPolygon(gapPolygons, longitude, latitude) ? 'gap' : 'covered';
   }
 
   // Splits a route ([{latitude, longitude}]) into stretches with one status each.
   function alongRoute(route) {
     const segments = [];
-    const meters = { gap: 0, '4g': 0, '5g': 0, unknown: 0 };
+    const meters = { gap: 0, covered: 0, unknown: 0 };
     let totalMeters = 0;
     let gapCount = 0;
 

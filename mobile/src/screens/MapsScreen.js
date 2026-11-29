@@ -66,7 +66,6 @@ export function MapsScreen() {
 
   const [followSelf, setFollowSelf] = useState(true);
   const [showCoverage, setShowCoverage] = useState(true);
-  const [show5g, setShow5g] = useState(true);
   const [tappedSpot, setTappedSpot] = useState(null);
   const demo = useDemoWalk();
   const [mapStyle, setMapStyle] = useState('positron');
@@ -513,7 +512,6 @@ export function MapsScreen() {
           mapStyle={mapStyle}
           coverage={COVERAGE_LAYERS}
           showCoverage={showCoverage}
-          show5g={show5g}
           routeSegments={demo.hiker ? demo.segments : routeData?.analysis?.segments ?? []}
           startPoint={startPoint}
           destinationPoint={destinationPoint}
@@ -528,8 +526,7 @@ export function MapsScreen() {
           {showCoverage ? (
             <View style={styles.legend}>
               <View style={styles.legendRow}>
-                <LegendItem color={COVERAGE_STATUS.gap.color} label="No predicted 4G" />
-                {show5g ? <LegendItem color={COVERAGE_STATUS['5g'].color} label="5G" /> : null}
+                <LegendItem color={COVERAGE_STATUS.gap.color} label="Dead zone (no predicted 4G)" />
                 <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
               </View>
               {readout && !demo.hiker ? (
@@ -638,23 +635,6 @@ export function MapsScreen() {
               color={showCoverage ? colors.surface : colors.textPrimary}
             />
           </Pressable>
-          {showCoverage ? (
-            <>
-              <View style={styles.pillDivider} />
-              <Pressable
-                onPress={() => setShow5g((v) => !v)}
-                accessibilityRole="button"
-                accessibilityLabel={show5g ? 'Hide 5G coverage' : 'Show 5G coverage'}
-                style={({ pressed }) => [
-                  styles.pillHalfBottom,
-                  show5g && styles.pillHalfActive,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={show5g ? styles.pillTextActive : styles.pillText}>5G</Text>
-              </Pressable>
-            </>
-          ) : null}
         </View>
 
         <Pressable
@@ -994,7 +974,7 @@ export function MapsScreen() {
 
             {routeData.analysis.totalMeters > 0 ? (
               <View style={styles.signalBarTrack}>
-                {['5g', '4g', 'gap', 'unknown'].map((key) => {
+                {['covered', 'gap', 'unknown'].map((key) => {
                   const meters = routeData.analysis.meters[key];
                   if (!meters) return null;
                   return (

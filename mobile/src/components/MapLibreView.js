@@ -129,6 +129,60 @@ function buildMapHtml(initialCenter, initialState) {
         return { type: 'FeatureCollection', features: [] };
       }
 
+      // Corner rounding, for drawing only: status lookups use the exact shapes. Each corner becomes
+      // a curve that starts up to CORNER_CUT_METERS (never more than half the side) back along
+      // both sides, so no edge moves by more than half the cut: 40 m, less than half a map cell.
+      var CORNER_CUT_METERS = 80;
+
+      function roundRing(ring, bbox) {
+        var kx = 111320 * Math.cos(((bbox[1] + bbox[3]) / 2) * Math.PI / 180); // metres per degree
+        var ky = 110574;
+        function onBoxEdge(p) {
+          return Math.abs(p[0] - bbox[0]) < 1e-6 || Math.abs(p[0] - bbox[2]) < 1e-6 ||
+                 Math.abs(p[1] - bbox[1]) < 1e-6 || Math.abs(p[1] - bbox[3]) < 1e-6;
+        }
+        // The point on the side from p towards q where the curve starts.
+        function back(p, q) {
+          var length = Math.hypot((q[0] - p[0]) * kx, (q[1] - p[1]) * ky);
+          var t = length ? Math.min(CORNER_CUT_METERS / length, 0.5) : 0;
+          return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        }
+        var count = ring.length - 1; // the last point repeats the first
+        var out = [];
+        for (var i = 0; i < count; i++) {
+          var corner = ring[i];
+          var a = back(corner, ring[(i + count - 1) % count]);
+          var b = back(corner, ring[(i + 1) % count]);
+          var shift = Math.hypot(((a[0] + b[0]) / 2 - corner[0]) * kx,
+                                 ((a[1] + b[1]) / 2 - corner[1]) * ky) / 2;
+          // Leave nearly straight points, and the cut along the edge of the data area, as they are.
+          if (shift < 2 || onBoxEdge(corner)) {
+            out.push(corner);
+            continue;
+          }
+          for (var step = 0; step <= 4; step++) {
+            var s = step / 4, u = 1 - s;
+            out.push([u * u * a[0] + 2 * u * s * corner[0] + s * s * b[0],
+                      u * u * a[1] + 2 * u * s * corner[1] + s * s * b[1]]);
+          }
+        }
+        out.push(out[0]);
+        return out;
+      }
+
+      function roundCorners(collection, bbox) {
+        return {
+          type: 'FeatureCollection',
+          features: collection.features.map(function (feature) {
+            var polygons = feature.geometry.coordinates.map(function (rings) {
+              return rings.map(function (ring) { return roundRing(ring, bbox); });
+            });
+            return { type: 'Feature', properties: {},
+                     geometry: { type: 'MultiPolygon', coordinates: polygons } };
+          })
+        };
+      }
+
       // The first text layer of the current style. Coverage goes under it so names stay readable.
       function firstLabelLayerId() {
         var layers = map.getStyle().layers || [];
@@ -148,7 +202,6 @@ function buildMapHtml(initialCenter, initialState) {
         map.addSource('coverage-gaps', {
           type: 'geojson', data: coverage.gaps, attribution: coverage.attribution
         });
-        map.addSource('coverage-5g', { type: 'geojson', data: coverage.fiveG });
         // The whole world with the data area cut out of it.
         map.addSource('coverage-outside', {
           type: 'geojson',
@@ -160,40 +213,27 @@ function buildMapHtml(initialCenter, initialState) {
           data: { type: 'Feature', properties: {},
                   geometry: { type: 'LineString', coordinates: areaRing } }
         });
-        map.addSource('coverage-sites', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: coverage.sites }
-        });
 
         var below = firstLabelLayerId();
         [
           { id: 'coverage-outside-fill', type: 'fill', source: 'coverage-outside',
             paint: { 'fill-color': '#5B655E', 'fill-opacity': 0.35 } },
-          { id: 'coverage-5g-fill', type: 'fill', source: 'coverage-5g',
-            paint: { 'fill-color': '#8B5CF6', 'fill-opacity': 0.2 } },
           { id: 'coverage-gaps-fill', type: 'fill', source: 'coverage-gaps',
             paint: { 'fill-color': '#FF443A', 'fill-opacity': 0.34 } },
           { id: 'coverage-gaps-edge', type: 'line', source: 'coverage-gaps',
+            layout: { 'line-join': 'round' },
             paint: { 'line-color': '#D92D20', 'line-width': 1, 'line-opacity': 0.7 } },
           { id: 'coverage-area-edge', type: 'line', source: 'coverage-area',
-            paint: { 'line-color': '#3F4A43', 'line-width': 2, 'line-dasharray': [2, 2] } },
-          { id: 'coverage-sites-dot', type: 'circle', source: 'coverage-sites', minzoom: 10,
-            paint: {
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 15, 6],
-              'circle-color': '#FFD84D',
-              'circle-stroke-color': '#0F1511',
-              'circle-stroke-width': 1
-            } }
+            paint: { 'line-color': '#3F4A43', 'line-width': 2, 'line-dasharray': [2, 2] } }
         ].forEach(function (layer) { map.addLayer(layer, below); });
       }
 
       function applyCoverageVisibility(state) {
         if (!map.getLayer('coverage-gaps-fill')) return;
-        ['coverage-outside-fill', 'coverage-5g-fill', 'coverage-gaps-fill', 'coverage-gaps-edge',
-          'coverage-area-edge', 'coverage-sites-dot'].forEach(function (id) {
-          var show = state.showCoverage && (id !== 'coverage-5g-fill' || state.show5g);
-          map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
-        });
+        ['coverage-outside-fill', 'coverage-gaps-fill', 'coverage-gaps-edge', 'coverage-area-edge']
+          .forEach(function (id) {
+            map.setLayoutProperty(id, 'visibility', state.showCoverage ? 'visible' : 'none');
+          });
       }
 
       function ensureLayers() {
@@ -376,6 +416,7 @@ function buildMapHtml(initialCenter, initialState) {
 
       window.__setCoverage = function (data) {
         try {
+          data.gaps = roundCorners(data.gaps, data.bbox);
           coverage = data;
           renderOverlays(latestState);
         } catch (err) {
@@ -411,7 +452,6 @@ export function MapLibreView({
   mapStyle = 'positron',
   coverage = null,
   showCoverage = true,
-  show5g = true,
   routeSegments = [],
   startPoint = null,
   destinationPoint = null,
@@ -431,7 +471,6 @@ export function MapLibreView({
       buildMapHtml(initialCenter, {
         mapStyle,
         showCoverage,
-        show5g,
         routeSegments,
         startPoint,
         destinationPoint,
@@ -446,7 +485,6 @@ export function MapLibreView({
     () => ({
       mapStyle,
       showCoverage,
-      show5g,
       routeSegments,
       startPoint,
       destinationPoint,
@@ -457,7 +495,6 @@ export function MapLibreView({
     [
       mapStyle,
       showCoverage,
-      show5g,
       routeSegments,
       startPoint,
       destinationPoint,
