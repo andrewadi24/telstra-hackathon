@@ -1,5 +1,5 @@
 const EARTH_RADIUS_M = 6_371_000;
-const WALKING_SPEED_MPS = 1.35;
+const MAP_USER_AGENT = 'TelstraHackathonTrailMap/1.0';
 
 export const DEFAULT_CENTER = {
   latitude: -37.8136,
@@ -62,7 +62,7 @@ export async function searchPlaces(query, nearCenter = DEFAULT_CENTER) {
     const response = await fetch(url, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'TelstraHackathonTrailMap/1.0',
+        'User-Agent': MAP_USER_AGENT,
       },
       signal: controller.signal,
     });
@@ -92,16 +92,33 @@ export async function fetchWalkingRoute(waypoints) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
   try {
-    const url = `https://router.project-osrm.org/route/v1/foot/${coordsParam}?overview=full&geometries=geojson`;
-    const response = await fetch(url, { signal: controller.signal });
+    // The routed-foot backend uses a pedestrian graph. The /foot label alone cannot select it.
+    const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordsParam}?overview=full&geometries=geojson`;
+    const response = await fetch(url, {
+      headers: { 'User-Agent': MAP_USER_AGENT },
+      signal: controller.signal,
+    });
     if (!response.ok) throw new Error(`Routing returned ${response.status}`);
     const data = await response.json();
     const route = data?.routes?.[0];
-    if (!route?.geometry?.coordinates?.length) {
+    const coordinates = route?.geometry?.coordinates;
+    if (
+      data?.code !== 'Ok' ||
+      route?.geometry?.type !== 'LineString' ||
+      !Array.isArray(coordinates) ||
+      coordinates.length < 2 ||
+      coordinates.some(
+        (point) => !Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1])
+      ) ||
+      !Number.isFinite(route.distance) ||
+      route.distance < 0 ||
+      !Number.isFinite(route.duration) ||
+      route.duration < 0
+    ) {
       throw new Error('No route found');
     }
     return {
-      coordinates: route.geometry.coordinates.map(([longitude, latitude]) => ({
+      coordinates: coordinates.map(([longitude, latitude]) => ({
         latitude,
         longitude,
       })),
@@ -117,7 +134,7 @@ export async function fetchWalkingRoute(waypoints) {
     return {
       coordinates: waypoints,
       distanceMeters,
-      durationSeconds: distanceMeters / WALKING_SPEED_MPS,
+      durationSeconds: null,
       isFallback: true,
     };
   } finally {

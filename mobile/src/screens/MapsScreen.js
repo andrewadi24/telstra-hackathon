@@ -36,6 +36,8 @@ import {
 } from '../mapUtils';
 import { colors } from '../theme/colors';
 
+const ROUTE_REQUEST_INTERVAL_MS = 1000;
+
 function LegendItem({ color, label }) {
   return (
     <View style={styles.legendItem}>
@@ -63,11 +65,27 @@ export function MapsScreen() {
 
   const [routeData, setRouteData] = useState(null);
   const [routing, setRouting] = useState(false);
+  const lastRouteRequestAt = useRef(-Infinity);
 
   const [followSelf, setFollowSelf] = useState(true);
   const [showCoverage, setShowCoverage] = useState(true);
   const [tappedSpot, setTappedSpot] = useState(null);
   const demo = useDemoWalk();
+  const { stop: stopDemo } = demo;
+  const hasRouteEndpoints = Boolean(startPoint && destinationPoint);
+  const showDemo = Boolean(demo.hiker && !hasRouteEndpoints);
+  const sameRouteEndpoints =
+    hasRouteEndpoints &&
+    startPoint.latitude === destinationPoint.latitude &&
+    startPoint.longitude === destinationPoint.longitude;
+  const endpointKey = hasRouteEndpoints
+    ? `${startPoint.latitude},${startPoint.longitude}:${destinationPoint.latitude},${destinationPoint.longitude}`
+    : null;
+  const hasZeroLengthRoute =
+    sameRouteEndpoints ||
+    (routeData?.endpointKey === endpointKey && routeData.analysis.totalMeters === 0);
+  const visibleRoute =
+    hasRouteEndpoints && !hasZeroLengthRoute && routeData?.analysis.totalMeters > 0 ? routeData : null;
   const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
 
@@ -180,7 +198,8 @@ export function MapsScreen() {
         setLocationDenied(false);
 
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (active && lastKnown?.coords) {
+        if (!active) return;
+        if (lastKnown?.coords) {
           const fix = {
             latitude: lastKnown.coords.latitude,
             longitude: lastKnown.coords.longitude,
@@ -197,7 +216,8 @@ export function MapsScreen() {
         const current = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
         }).catch(() => null);
-        if (active && current?.coords) {
+        if (!active) return;
+        if (current?.coords) {
           const fix = {
             latitude: current.coords.latitude,
             longitude: current.coords.longitude,
@@ -211,7 +231,7 @@ export function MapsScreen() {
           setStatusNotice(null);
         }
 
-        watcher = await Location.watchPositionAsync(
+        const subscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
             timeInterval: 5000,
@@ -233,6 +253,8 @@ export function MapsScreen() {
             setStatusNotice(null);
           }
         );
+        if (active) watcher = subscription;
+        else subscription.remove();
       } catch {
         if (active) setLocationDenied(true);
       }
@@ -272,25 +294,18 @@ export function MapsScreen() {
     return anchorRef.current;
   }, [startPoint, userLocation]);
 
+  const searchQuery = activeField === 'start' ? startQuery : activeField === 'dest' ? destQuery : '';
   useEffect(() => {
-    if (!activeField) {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
-    const query = activeField === 'start' ? startQuery : destQuery;
-    if (!query || query.trim().length < 2 || query === 'My location') {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
+    setSearching(false);
+    setSearchResults([]);
+    setSearchError(null);
+    if (searchQuery.trim().length < 2 || searchQuery === 'My location') return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       setSearching(true);
-      setSearchError(null);
       try {
-        const results = await searchPlaces(query, anchorCenter);
+        const results = await searchPlaces(searchQuery, anchorCenter);
         if (!cancelled) setSearchResults(results);
       } catch {
         if (!cancelled) {
@@ -306,22 +321,25 @@ export function MapsScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeField, startQuery, destQuery, anchorCenter]);
+  }, [activeField, searchQuery, anchorCenter]);
 
   useEffect(() => {
-    if (!startPoint || !destinationPoint) {
+    if (hasRouteEndpoints) stopDemo();
+    if (!hasRouteEndpoints || sameRouteEndpoints) {
       setRouteData(null);
+      setRouting(false);
       return;
     }
 
     let cancelled = false;
+    setRouting(true);
     async function computeRoute() {
-      setRouting(true);
+      lastRouteRequestAt.current = performance.now();
       const fetched = await fetchWalkingRoute([startPoint, destinationPoint]);
       if (cancelled || !fetched) return;
 
       const analysis = analyzeRouteCoverage(fetched.coordinates);
-      setRouteData({ ...fetched, analysis });
+      setRouteData({ ...fetched, analysis, endpointKey });
       setRouting(false);
 
       setFollowSelf(false);
@@ -330,15 +348,18 @@ export function MapsScreen() {
       });
     }
 
-    computeRoute();
+    // The public routing service allows one request per second. Keep the latest endpoints.
+    const wait = Math.max(0, lastRouteRequestAt.current + ROUTE_REQUEST_INTERVAL_MS - performance.now());
+    const timer = setTimeout(computeRoute, Math.ceil(wait));
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
-    startPoint?.latitude,
-    startPoint?.longitude,
-    destinationPoint?.latitude,
-    destinationPoint?.longitude,
+    hasRouteEndpoints,
+    sameRouteEndpoints,
+    endpointKey,
+    stopDemo,
     requestCamera,
   ]);
 
@@ -361,7 +382,6 @@ export function MapsScreen() {
     }
     setActiveField(null);
     setPickMode(null);
-    setSearchResults([]);
     Keyboard.dismiss();
   }
 
@@ -412,8 +432,8 @@ export function MapsScreen() {
   }
 
   function handleToggleDemo() {
-    if (demo.hiker) {
-      demo.stop();
+    if (showDemo) {
+      stopDemo();
       return;
     }
     // A planned route or the follow-me camera would pull the map away from the walk.
@@ -475,8 +495,8 @@ export function MapsScreen() {
   }
 
   const routeSignalBanner = useMemo(() => {
-    if (!routeData) return null;
-    const { meters, gapCount, totalMeters } = routeData.analysis;
+    if (!visibleRoute) return null;
+    const { meters, gapCount, totalMeters } = visibleRoute.analysis;
     if (gapCount > 0) {
       return {
         tone: 'danger',
@@ -493,7 +513,7 @@ export function MapsScreen() {
       };
     }
     return { tone: 'ok', title: 'Predicted coverage along the whole route' };
-  }, [routeData]);
+  }, [visibleRoute]);
 
   // A tapped spot takes priority over the phone's own position.
   const readoutSpot = tappedSpot ?? userLocation;
@@ -512,11 +532,12 @@ export function MapsScreen() {
           mapStyle={mapStyle}
           coverage={COVERAGE_LAYERS}
           showCoverage={showCoverage}
-          routeSegments={demo.hiker ? demo.segments : routeData?.analysis?.segments ?? []}
+          routeSegments={showDemo ? demo.segments : visibleRoute?.analysis.segments ?? []}
+          routeAttributed={showDemo || Boolean(visibleRoute && !visibleRoute.isFallback)}
           startPoint={startPoint}
           destinationPoint={destinationPoint}
           userLocation={userLocation}
-          simulatedHiker={demo.hiker}
+          simulatedHiker={showDemo ? demo.hiker : null}
           cameraRequest={cameraRequest}
           onMapTap={handleMapTap}
           onUserPan={() => setFollowSelf(false)}
@@ -529,7 +550,7 @@ export function MapsScreen() {
                 <LegendItem color={COVERAGE_STATUS.gap.color} label="Dead zone (no predicted 4G)" />
                 <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
               </View>
-              {readout && !demo.hiker ? (
+              {readout && !showDemo ? (
                 <View style={styles.legendRow}>
                   <Text style={styles.readoutText}>
                     {tappedSpot ? 'Tapped spot' : 'You are here'}:{' '}
@@ -554,7 +575,7 @@ export function MapsScreen() {
             </View>
           ) : null}
 
-          {demo.hiker ? (
+          {showDemo ? (
             <View style={[styles.demoCard, { borderColor: COVERAGE_STATUS[demo.hiker.status].color }]}>
               <Text style={styles.demoTag}>
                 SIMULATION, not your location · {formatDistance(demo.meters)} of{' '}
@@ -657,20 +678,20 @@ export function MapsScreen() {
         <Pressable
           onPress={handleToggleDemo}
           accessibilityRole="button"
-          accessibilityLabel={demo.hiker ? 'Stop the simulated walk' : 'Start a simulated walk'}
+          accessibilityLabel={showDemo ? 'Stop the simulated walk' : 'Start a simulated walk'}
           style={({ pressed }) => [
             styles.demoBtn,
-            demo.hiker && styles.locationBtnActive,
+            showDemo && styles.locationBtnActive,
             pressed && styles.pressed,
           ]}
         >
           <MaterialIcons
-            name={demo.hiker ? 'stop' : 'directions-walk'}
+            name={showDemo ? 'stop' : 'directions-walk'}
             size={20}
-            color={demo.hiker ? colors.surface : colors.textPrimary}
+            color={showDemo ? colors.surface : colors.textPrimary}
           />
-          <Text style={demo.hiker ? styles.pillTextActive : styles.pillText}>
-            {demo.hiker ? 'Stop demo' : 'Demo walk'}
+          <Text style={showDemo ? styles.pillTextActive : styles.pillText}>
+            {showDemo ? 'Stop demo' : 'Demo walk'}
           </Text>
         </Pressable>
       </View>
@@ -950,13 +971,18 @@ export function MapsScreen() {
           </View>
         )}
 
-        {routeData && routeSignalBanner ? (
+        {hasZeroLengthRoute ? (
+          <View style={styles.routeSummary}>
+            <Text style={[styles.routeSubtitle, { color: colors.warn }]}>Choose a different destination.</Text>
+          </View>
+        ) : visibleRoute && routeSignalBanner ? (
           <View style={styles.routeSummary}>
             <View style={styles.routeSummaryHeader}>
               <View style={styles.routeTitleCol}>
                 <Text style={styles.routeTitle}>
-                  {formatDuration(routeData.durationSeconds)} · {formatDistance(routeData.distanceMeters)}
-                  {routeData.isFallback ? ' (Direct)' : ''}
+                  {visibleRoute.isFallback
+                    ? `Walking route unavailable · ${formatDistance(visibleRoute.distanceMeters)} straight-line`
+                    : `${formatDuration(visibleRoute.durationSeconds)} · ${formatDistance(visibleRoute.distanceMeters)}`}
                 </Text>
                 <Text
                   style={[
@@ -972,23 +998,26 @@ export function MapsScreen() {
               {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
             </View>
 
-            {routeData.analysis.totalMeters > 0 ? (
-              <View style={styles.signalBarTrack}>
-                {['covered', 'gap', 'unknown'].map((key) => {
-                  const meters = routeData.analysis.meters[key];
-                  if (!meters) return null;
-                  return (
-                    <View
-                      key={key}
-                      style={[
-                        styles.signalBarFill,
-                        { flex: meters, backgroundColor: COVERAGE_STATUS[key].color },
-                      ]}
-                    />
-                  );
-                })}
-              </View>
-            ) : null}
+            <View style={styles.signalBarTrack}>
+              {['covered', 'gap', 'unknown'].map((key) => {
+                const meters = visibleRoute.analysis.meters[key];
+                if (!meters) return null;
+                return (
+                  <View
+                    key={key}
+                    style={[
+                      styles.signalBarFill,
+                      { flex: meters, backgroundColor: COVERAGE_STATUS[key].color },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : hasRouteEndpoints && routing ? (
+          <View style={[styles.routeSummary, styles.routeSummaryHeader]} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.routeSubtitle}>Calculating walking route...</Text>
           </View>
         ) : null}
       </Animated.View>

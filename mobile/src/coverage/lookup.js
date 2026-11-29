@@ -2,10 +2,12 @@
 // network, so it works offline. GeoJSON coordinates are [longitude, latitude].
 import { haversineMeters } from '../mapUtils.js';
 
-// Routes are checked at least this often, so a narrow gap is not stepped over.
-const ROUTE_SAMPLE_METERS = 50;
+const COORDINATE_EPSILON = 1e-10;
+const FRACTION_EPSILON = 1e-10;
 
-function withBounds(ring) {
+const cross = (ax, ay, bx, by) => ax * by - ay * bx;
+
+function prepareRing(ring) {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -16,30 +18,110 @@ function withBounds(ring) {
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  return { ring, minX, minY, maxX, maxY };
+  const edges = [];
+  for (let i = 1; i < ring.length; i += 1) {
+    const [x1, y1] = ring[i - 1];
+    const [x2, y2] = ring[i];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    edges.push({
+      x1, y1, x2, y2, dx, dy, length: Math.hypot(dx, dy),
+      minX: Math.min(x1, x2), maxX: Math.max(x1, x2),
+      minY: Math.min(y1, y2), maxY: Math.max(y1, y2),
+    });
+  }
+  const bounds = { minX, minY, maxX, maxY };
+  const count = Math.min(64, Math.floor(edges.length / 16));
+  if (count < 2 || minY === maxY) return { ...bounds, edges };
+
+  // Index large rings by latitude. An edge belongs to every bucket it crosses.
+  const buckets = Array.from({ length: count }, () => []);
+  const bucketAt = (y) =>
+    Math.max(0, Math.min(count - 1, Math.floor(((y - minY) * count) / (maxY - minY))));
+  for (const edge of edges) {
+    const last = bucketAt(edge.maxY);
+    for (let bucket = bucketAt(edge.minY); bucket <= last; bucket += 1) {
+      buckets[bucket].push(edge);
+    }
+  }
+  return { ...bounds, edges, buckets, bucketAt };
 }
+
+function edgesBetween(ring, south, north) {
+  if (!ring.buckets) return ring.edges;
+  const first = ring.bucketAt(south);
+  // A wider query uses the unsplit list so an edge is never processed twice.
+  return first === ring.bucketAt(north) ? ring.buckets[first] : ring.edges;
+}
+
+const overlaps = (a, b) =>
+  a.maxX >= b.minX && a.minX <= b.maxX && a.maxY >= b.minY && a.minY <= b.maxY;
 
 // Even-odd ray casting: a point is inside if a line going east from it crosses the ring an odd
 // number of times. The bounds test skips most rings without walking them.
-function inRing({ ring, minX, minY, maxX, maxY }, x, y) {
+function inRing(ring, x, y, includeBoundary) {
+  const { minX, minY, maxX, maxY } = ring;
   if (x < minX || x > maxX || y < minY || y > maxY) return false;
   let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
-    const [x1, y1] = ring[i];
-    const [x2, y2] = ring[j];
-    if (y1 > y !== y2 > y && x < x1 + ((y - y1) * (x2 - x1)) / (y2 - y1)) inside = !inside;
+  for (const edge of edgesBetween(ring, y, y)) {
+    if (y < edge.minY || y > edge.maxY) continue;
+    const { x1, y1, y2, dx, dy } = edge;
+    if (
+      x >= edge.minX && x <= edge.maxX &&
+      Math.abs(cross(dx, dy, x - x1, y - y1)) <= COORDINATE_EPSILON * edge.length
+    ) {
+      return includeBoundary;
+    }
+    if (y1 > y !== y2 > y && x < x1 + ((y - y1) * dx) / dy) inside = !inside;
   }
   return inside;
 }
 
 function prepare(featureCollection) {
-  return featureCollection.features[0].geometry.coordinates.map((rings) => rings.map(withBounds));
+  return featureCollection.features[0].geometry.coordinates.map((rings) => rings.map(prepareRing));
 }
 
 function inMultiPolygon(polygons, x, y) {
+  // A hole's interior is covered. Its boundary still belongs to the gap polygon.
   return polygons.some(
-    ([outer, ...holes]) => inRing(outer, x, y) && !holes.some((hole) => inRing(hole, x, y))
+    ([outer, ...holes]) => inRing(outer, x, y, true) && !holes.some((hole) => inRing(hole, x, y, false))
   );
+}
+
+function addCut(cuts, fraction) {
+  if (fraction > FRACTION_EPSILON && fraction < 1 - FRACTION_EPSILON) cuts.push(fraction);
+}
+
+function addRingCuts(cuts, line, ring) {
+  if (!overlaps(line, ring)) return;
+  const { x, y, dx, dy, lengthSquared } = line;
+  const lineLength = Math.sqrt(lengthSquared);
+  for (const edge of edgesBetween(ring, line.minY, line.maxY)) {
+    if (!overlaps(line, edge)) continue;
+    const { x1, y1, x2, y2, dx: edgeX, dy: edgeY } = edge;
+    const offsetX = x1 - x;
+    const offsetY = y1 - y;
+    const determinant = cross(dx, dy, edgeX, edgeY);
+    const offsetCross = cross(offsetX, offsetY, dx, dy);
+
+    if (Math.abs(determinant) > FRACTION_EPSILON * lineLength * edge.length) {
+      const alongEdge = offsetCross / determinant;
+      if (alongEdge >= -FRACTION_EPSILON && alongEdge <= 1 + FRACTION_EPSILON) {
+        addCut(cuts, cross(offsetX, offsetY, edgeX, edgeY) / determinant);
+      }
+    } else if (Math.abs(offsetCross) <= COORDINATE_EPSILON * lineLength) {
+      // Collinear edges can overlap the route. Cut at both projected endpoints.
+      addCut(cuts, (offsetX * dx + offsetY * dy) / lengthSquared);
+      addCut(cuts, ((x2 - x) * dx + (y2 - y) * dy) / lengthSquared);
+    }
+  }
+}
+
+function interpolate(a, b, t) {
+  return {
+    latitude: a.latitude + (b.latitude - a.latitude) * t,
+    longitude: a.longitude + (b.longitude - a.longitude) * t,
+  };
 }
 
 // The position `meters` along a route, held at the start or end if it is outside the route.
@@ -50,11 +132,7 @@ export function pointAlong(route, meters) {
     const b = route[i + 1];
     const length = haversineMeters(a, b);
     if (length > 0 && remaining <= length) {
-      const t = remaining / length;
-      return {
-        latitude: a.latitude + (b.latitude - a.latitude) * t,
-        longitude: a.longitude + (b.longitude - a.longitude) * t,
-      };
+      return interpolate(a, b, remaining / length);
     }
     remaining -= length;
   }
@@ -69,6 +147,8 @@ export function pointAlong(route, meters) {
 export function createCoverage({ bbox, gaps }) {
   const [minLon, minLat, maxLon, maxLat] = bbox;
   const gapPolygons = prepare(gaps);
+  const outline = prepareRing([[minLon, minLat], [maxLon, minLat], [maxLon, maxLat], [minLon, maxLat], [minLon, minLat]]);
+  const boundaries = [outline, ...gapPolygons.flat()];
 
   function at({ latitude, longitude }) {
     const inside =
@@ -89,25 +169,44 @@ export function createCoverage({ bbox, gaps }) {
       const a = route[i];
       const b = route[i + 1];
       const length = haversineMeters(a, b);
-      const steps = Math.max(1, Math.ceil(length / ROUTE_SAMPLE_METERS));
-      const between = (t) => ({
-        latitude: a.latitude + (b.latitude - a.latitude) * t,
-        longitude: a.longitude + (b.longitude - a.longitude) * t,
-      });
+      if (length === 0) continue;
+      totalMeters += length;
 
-      for (let step = 0; step < steps; step += 1) {
-        const status = at(between((step + 0.5) / steps));
-        const end = between((step + 1) / steps);
-        meters[status] += length / steps;
-        totalMeters += length / steps;
+      const x = a.longitude;
+      const y = a.latitude;
+      const dx = b.longitude - x;
+      const dy = b.latitude - y;
+      const line = {
+        x, y, dx, dy, lengthSquared: dx * dx + dy * dy,
+        minX: Math.min(x, b.longitude),
+        minY: Math.min(y, b.latitude),
+        maxX: Math.max(x, b.longitude),
+        maxY: Math.max(y, b.latitude),
+      };
+      const touchesData = overlaps(line, outline);
+      const cuts = [];
+      if (touchesData) {
+        for (const boundary of boundaries) addRingCuts(cuts, line, boundary);
+        if (cuts.length > 1) cuts.sort((left, right) => left - right);
+      }
+      cuts.push(1);
+
+      // Between two crossings, the midpoint represents the whole stretch.
+      let from = 0;
+      for (const to of cuts) {
+        if (to - from <= FRACTION_EPSILON) continue;
+        const status = touchesData ? at(interpolate(a, b, (from + to) / 2)) : 'unknown';
+        const end = to === 1 ? { latitude: b.latitude, longitude: b.longitude } : interpolate(a, b, to);
+        meters[status] += length * (to - from);
 
         const last = segments[segments.length - 1];
         if (last?.status === status) {
           last.coordinates.push(end);
         } else {
           if (status === 'gap') gapCount += 1;
-          segments.push({ status, coordinates: [between(step / steps), end] });
+          segments.push({ status, coordinates: [interpolate(a, b, from), end] });
         }
+        from = to;
       }
     }
 

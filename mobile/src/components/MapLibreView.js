@@ -124,10 +124,7 @@ function buildMapHtml(initialCenter, initialState) {
       map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
 
       var lastRouteKey = '';
-
-      function emptyFC() {
-        return { type: 'FeatureCollection', features: [] };
-      }
+      var lastRouteAttributed = false;
 
       // Corner rounding, for drawing only: status lookups use the exact shapes. Each corner becomes
       // a curve that starts up to CORNER_CUT_METERS (never more than half the side) back along
@@ -236,48 +233,50 @@ function buildMapHtml(initialCenter, initialState) {
           });
       }
 
-      function ensureLayers() {
-        if (!map.getSource('route-segments')) {
-          map.addSource('route-segments', { type: 'geojson', data: emptyFC() });
-          map.addLayer({
-            id: 'route-casing',
-            type: 'line',
-            source: 'route-segments',
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: {
-              'line-color': '#0F1511',
-              'line-width': 7.5,
-              'line-opacity': 0.8
-            }
-          });
-          map.addLayer({
-            id: 'route-line',
-            type: 'line',
-            source: 'route-segments',
-            layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: {
-              'line-color': [
-                'match',
-                ['get', 'status'],
-                'gap', '#FF5252',
-                'unknown', '#8A948D',
-                '#1FA463'
-              ],
-              'line-width': 4.5,
-              'line-opacity': 0.96
-            }
-          });
+      function addRouteLayers(data, attributed) {
+        var source = { type: 'geojson', data: data };
+        if (attributed) {
+          source.attribution = 'Routing by <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">FOSSGIS</a> · ' +
+                               '<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Fix the map</a>';
         }
+        map.addSource('route-segments', source);
+        map.addLayer({
+          id: 'route-casing',
+          type: 'line',
+          source: 'route-segments',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#0F1511',
+            'line-width': 7.5,
+            'line-opacity': 0.8
+          }
+        });
+        map.addLayer({
+          id: 'route-line',
+          type: 'line',
+          source: 'route-segments',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'status'],
+              'gap', '#FF5252',
+              'unknown', '#8A948D',
+              '#1FA463'
+            ],
+            'line-width': 4.5,
+            'line-opacity': 0.96
+          }
+        });
       }
 
       function renderOverlays(state) {
         if (!state || !styleReady) return;
-        ensureLayers();
-
         addCoverageLayers();
         applyCoverageVisibility(state);
 
-        var routeKey = JSON.stringify(state.routeSegments || []);
+        var attributed = Boolean(state.routeAttributed);
+        var routeKey = JSON.stringify([state.routeSegments || [], attributed]);
         if (routeKey !== lastRouteKey) {
           lastRouteKey = routeKey;
           var routeFeatures = [];
@@ -295,9 +294,19 @@ function buildMapHtml(initialCenter, initialState) {
             });
           }
           var routeSrc = map.getSource('route-segments');
-          if (routeSrc) {
-            routeSrc.setData({ type: 'FeatureCollection', features: routeFeatures });
+          // Attribution is part of the source. Recreate the source only when its credit changes.
+          if (routeSrc && (!routeFeatures.length || attributed !== lastRouteAttributed)) {
+            map.removeLayer('route-line');
+            map.removeLayer('route-casing');
+            map.removeSource('route-segments');
+            routeSrc = null;
           }
+          if (routeFeatures.length) {
+            var routeData = { type: 'FeatureCollection', features: routeFeatures };
+            if (routeSrc) routeSrc.setData(routeData);
+            else addRouteLayers(routeData, attributed);
+          }
+          lastRouteAttributed = attributed;
         }
 
         if (state.startPoint) {
@@ -453,6 +462,7 @@ export function MapLibreView({
   coverage = null,
   showCoverage = true,
   routeSegments = [],
+  routeAttributed = false,
   startPoint = null,
   destinationPoint = null,
   userLocation = null,
@@ -472,6 +482,7 @@ export function MapLibreView({
         mapStyle,
         showCoverage,
         routeSegments,
+        routeAttributed,
         startPoint,
         destinationPoint,
         userLocation,
@@ -486,6 +497,7 @@ export function MapLibreView({
       mapStyle,
       showCoverage,
       routeSegments,
+      routeAttributed,
       startPoint,
       destinationPoint,
       userLocation,
@@ -496,6 +508,7 @@ export function MapLibreView({
       mapStyle,
       showCoverage,
       routeSegments,
+      routeAttributed,
       startPoint,
       destinationPoint,
       userLocation,
