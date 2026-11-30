@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from app.alerts import check_trips
+from app.alerts import check_trips, melbourne_time
 from app.push import queue
 
 ANDREW_DEVICE, SAM_DEVICE = "ExponentPushToken[andrew-1]", "ExponentPushToken[sam-1]"
@@ -135,7 +135,6 @@ def test_long_silence_alerts_only_the_leader_with_contact_details(client, trip, 
         "emergencyContactName": "Taylor Lee", "emergencyContactPhone": "0400 000 004",
     })
     started = clock.now
-    original_deadline = started + 5 * 60_000 + 30_000
 
     sam_goes_quiet(trip, clock, minutes=35)
     trip.check_in(priya_auth)
@@ -151,14 +150,22 @@ def test_long_silence_alerts_only_the_leader_with_contact_details(client, trip, 
     [message] = expo
     assert message["to"] == ANDREW_DEVICE
     assert message["title"] == "Sam Lee is still unreachable"
-    expected_time = datetime.fromtimestamp(original_deadline / 1000, UTC).strftime("%d %b %H:%M UTC")
-    assert message["body"].splitlines() == ["Blue Mountains", f"Unreachable since {expected_time}",
+    # The first missed deadline, 08:05:30 UTC, in Melbourne daylight time (UTC+11).
+    assert message["body"].splitlines() == ["Blue Mountains", "Unreachable since 15 Jan 19:05 Melbourne time",
                                             "Emergency contact: Taylor Lee (+61400000004)"]
     assert message["data"] == {"groupId": trip.id, "phone": trip.sam, "type": "leader_escalation"}
     assert message["channelId"] == "group-alerts"
     trip.check_in(trip.sam_auth, observedAt=started + 10 * 60_000, sentAt=clock.now)
     assert check() == []
     assert len(expo) == 1
+
+
+@pytest.mark.parametrize("utc, shown", [
+    (datetime(2027, 6, 30, 20, 0, tzinfo=UTC), "01 Jul 06:00 Melbourne time"),  # Standard time, UTC+10.
+    (datetime(2026, 12, 31, 20, 0, tzinfo=UTC), "01 Jan 07:00 Melbourne time"),  # Daylight saving, UTC+11.
+])
+def test_alert_times_follow_melbourne_daylight_saving(utc, shown):
+    assert melbourne_time(int(utc.timestamp() * 1000)) == shown
 
 
 def test_leader_escalation_waits_for_a_registered_device_and_handles_missing_contact(client, trip, clock, check, expo):

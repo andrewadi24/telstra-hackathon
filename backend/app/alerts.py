@@ -19,7 +19,8 @@ A server that was down could not receive check-ins, so on starting it gives the
 members affected a little longer before counting them as missed (excuse_downtime).
 """
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from . import push
 from .push import LEADER_ESCALATION
@@ -34,6 +35,9 @@ LONG_UNREACHABLE_AFTER = 30 * MINUTE
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
 # Alert type -> its Android notification channel. The app creates both (mobile/src/push.js).
 ALERT_CHANNELS = {"reminder": "check-in-reminders", "group": "group-alerts"}
+# Times written into alerts are shown in this zone: the server does not know each phone's own zone.
+# Looked up on import, so a machine without time zone data fails at startup and not during an alert.
+ALERT_TIME_ZONE = ZoneInfo("Australia/Melbourne")
 
 
 def check_trips(database, now):
@@ -164,7 +168,7 @@ def queue_leader_escalation(q, group, member, since, now, devices):
     if not record_alert(q, alert, now) and not push.allow_escalation_on_replacement(q, alert):
         return False
 
-    since_text = datetime.fromtimestamp(started_at / 1000, UTC).strftime("%d %b %H:%M UTC")
+    since_text = melbourne_time(started_at)
     contact = member["emergency_phone"] or "phone number not set"
     if member["emergency_name"]:
         contact = f"{member['emergency_name']} ({contact})"
@@ -176,6 +180,11 @@ def queue_leader_escalation(q, group, member, since, now, devices):
                    "priority": "high", "channelId": ALERT_CHANNELS["group"]}
         push.queue(q, alert, device["phone"], message, now)
     return True
+
+
+def melbourne_time(ms):
+    """A time in Unix milliseconds as people in Melbourne read it, like "15 Jan 19:05 Melbourne time"."""
+    return datetime.fromtimestamp(ms / 1000, ALERT_TIME_ZONE).strftime("%d %b %H:%M Melbourne time")
 
 
 def still_wanted(q, push_row, now):
