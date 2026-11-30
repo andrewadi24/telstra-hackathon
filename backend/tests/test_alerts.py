@@ -173,6 +173,48 @@ def test_leader_escalation_waits_for_a_registered_device_and_handles_missing_con
     assert message["body"].endswith("Emergency contact: phone number not set")
 
 
+def test_an_unreachable_leader_is_escalated_to_everyone_else(client, trip, register, clock, check, devices, flaky):
+    priya_device = "ExponentPushToken[priya-1]"
+    _, priya_auth = register("0400 000 003", "Priya Nair")
+    client.post("/api/groups/join", headers=priya_auth, json={"joinCode": trip.join_code})
+    client.post("/api/me/push-token", headers=priya_auth, json={"token": priya_device})
+    client.patch("/api/me", headers=trip.andrew_auth, json={
+        "emergencyContactName": "Taylor Lee", "emergencyContactPhone": "0400 000 004",
+    })
+
+    def andrew_goes_quiet(minutes):
+        clock.forward(minutes=minutes)
+        trip.check_in(trip.sam_auth)
+        trip.check_in(priya_auth)
+
+    andrew_goes_quiet(minutes=8)
+    check()
+    flaky.failure = 503  # The first attempt fails, so the retry must still want to reach the others.
+    andrew_goes_quiet(minutes=28)
+    assert check() == [(trip.id, trip.andrew, "leader_escalation")]
+    flaky.failure = None
+    clock.forward(seconds=15)
+    assert check() == []
+
+    escalations = [m for m in flaky.accepted if m["data"]["type"] == "leader_escalation"]
+    assert sorted(m["to"] for m in escalations) == sorted([SAM_DEVICE, priya_device])
+    for message in escalations:
+        assert message["title"] == "Andrew Swasti is still unreachable"
+        assert message["body"].endswith("Emergency contact: Taylor Lee (+61400000004)")
+        assert message["data"] == {"groupId": trip.id, "phone": trip.andrew, "type": "leader_escalation"}
+
+
+def test_an_unreachable_leaders_escalation_waits_for_someone_else_to_register(client, trip, clock, check, expo):
+    client.post("/api/me/push-token", headers=trip.andrew_auth, json={"token": ANDREW_DEVICE})
+    clock.forward(minutes=36)
+    trip.check_in(trip.sam_auth)
+    assert check() == [(trip.id, trip.andrew, "reminder"), (trip.id, trip.andrew, "group")]
+
+    client.post("/api/me/push-token", headers=trip.sam_auth, json={"token": SAM_DEVICE})
+    assert check() == [(trip.id, trip.andrew, "leader_escalation")]
+    assert [m["to"] for m in expo if m["data"]["type"] == "leader_escalation"] == [SAM_DEVICE]
+
+
 def test_leader_escalation_is_dropped_if_the_hiker_recovers_before_retry(trip, clock, check, devices, flaky, outbox):
     sam_goes_quiet(trip, clock, minutes=8)
     check()

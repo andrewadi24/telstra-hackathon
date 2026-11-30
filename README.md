@@ -89,6 +89,8 @@ Each member is `ok` or has a `warning` with a list of issues:
 
 After 30 minutes of unreachability, the trip leader's registered app devices receive a push with
 the hiker's name, group, when the phone became unreachable (UTC), and their saved emergency contact.
+If the leader is the one who cannot be reached, every other member's registered devices receive it
+instead.
 After a missed check-in clears, the group shows when the hiker reconnected.
 
 A phone with no connection queues its check-ins and sends them later, so each one is dated by
