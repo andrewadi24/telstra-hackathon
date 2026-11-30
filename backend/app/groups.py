@@ -266,9 +266,9 @@ def check_in(group_id):
     """ "I'm here": records the time, battery, signal and location of the caller.
 
     Also sent with every check-in (and so with every heartbeat): `telephony`, the phone's raw
-    radio reading, and the flags `charging` and `lowPowerMode`. The stored signal tier comes from
-    the telephony reading when it is usable, and from the `signal` the phone sent otherwise
-    (rules in status.signal_tier). A bad telephony or flag value is stored as null, not refused.
+    radio reading, `wifi` when Wi-Fi is the active connection, and the flags `charging` and
+    `lowPowerMode`. The stored signal tier uses Wi-Fi first, then usable telephony, then the
+    reported `signal` (rules in status.signal_tier).
 
     A phone without a connection queues its check-ins and sends them later, so each one is dated by
     when the phone took it (`observedAt` and `sentAt`, see server_time), between the trip's start
@@ -293,7 +293,7 @@ def check_in(group_id):
             raise BadRequest("location needs a latitude (-90 to 90) and a longitude (-180 to 180).")
 
     telephony = clean_telephony(data.get("telephony"))
-    tier, source = signal_tier(telephony, signal)
+    tier, source = signal_tier(telephony, signal, data.get("wifi"))
     sent_at = clean_time(data.get("sentAt"))
 
     now = now_ms()

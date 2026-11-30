@@ -5,7 +5,8 @@ the issue lost_connection or missed_check_in:
 
   1. straight away  -> "reminder": a push to that member, asking them to check in
   2. 2 minutes later -> "group": a push to everyone else in the group
-  3. 30 minutes later -> "leader_escalation": a push with details for the trip leader
+  3. 30 minutes later -> "leader_escalation": a push with details for the trip leader, or for
+                          everyone else if the leader is the one who cannot be reached
 
 Each alert is recorded in trip_alerts, so it is raised once. A check-in ends the
 problem, and a later problem starts again from step 1. A late check-in that leaves
@@ -18,7 +19,8 @@ A server that was down could not receive check-ins, so on starting it gives the
 members affected a little longer before counting them as missed (excuse_downtime).
 """
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from . import push
 from .push import LEADER_ESCALATION
@@ -33,6 +35,9 @@ LONG_UNREACHABLE_AFTER = 30 * MINUTE
 ALERT_DELAYS = {"reminder": 0, "group": 2 * MINUTE}
 # Alert type -> its Android notification channel. The app creates both (mobile/src/push.js).
 ALERT_CHANNELS = {"reminder": "check-in-reminders", "group": "group-alerts"}
+# Times written into alerts are shown in this zone: the server does not know each phone's own zone.
+# Looked up on import, so a machine without time zone data fails at startup and not during an alert.
+ALERT_TIME_ZONE = ZoneInfo("Australia/Melbourne")
 
 
 def check_trips(database, now):
@@ -50,7 +55,6 @@ def check_trips(database, now):
                            JOIN trip_members m ON m.phone = t.phone
                            JOIN hike_sessions s ON s.token_hash = t.session AND s.phone = t.phone
                            WHERE m.group_id = ? AND s.expires_at > ?""", (group["id"], now)).fetchall()
-            leader_devices = [device for device in devices if device["phone"] == group["leader_phone"]]
             for member in members:
                 since = unreachable_since(group, member, now)
                 for alert_type in due_alerts(q, group, member, since, now):
@@ -58,7 +62,8 @@ def check_trips(database, now):
                     alert = (group["id"], member["phone"], alert_type, since)
                     for recipient, message in push_messages(group, member, alert_type, devices):
                         push.queue(q, alert, recipient, message, now)
-                if queue_leader_escalation(q, group, member, since, now, leader_devices):
+                helpers = [d for d in devices if gets_escalation(group, member["phone"], d["phone"])]
+                if queue_leader_escalation(q, group, member, since, now, helpers):
                     raised.append((group["id"], member["phone"], LEADER_ESCALATION))
     push.deliver(database, now, still_wanted)
     push.check_receipts(database, now)
@@ -143,9 +148,19 @@ def preserve_missed_deadline(q, group, member, previous_deadline, still_unreacha
           (first, group["id"], member["phone"]))
 
 
+def gets_escalation(group, member_phone, recipient):
+    """Whether `recipient` is told that this member has been unreachable for a long time.
+
+    That is the leader. When the leader is the one who cannot be reached, it is everyone else.
+    """
+    if member_phone == group["leader_phone"]:
+        return recipient != member_phone
+    return recipient == group["leader_phone"]
+
+
 def queue_leader_escalation(q, group, member, since, now, devices):
     if since is None or not devices:
-        return False  # A leader who registers later can still be alerted while the incident is active.
+        return False  # Someone who registers later can still be alerted while the incident is active.
     started_at = incident_start(member, since)
     if now < started_at + LONG_UNREACHABLE_AFTER:
         return False
@@ -153,7 +168,7 @@ def queue_leader_escalation(q, group, member, since, now, devices):
     if not record_alert(q, alert, now) and not push.allow_escalation_on_replacement(q, alert):
         return False
 
-    since_text = datetime.fromtimestamp(started_at / 1000, UTC).strftime("%d %b %H:%M UTC")
+    since_text = melbourne_time(started_at)
     contact = member["emergency_phone"] or "phone number not set"
     if member["emergency_name"]:
         contact = f"{member['emergency_name']} ({contact})"
@@ -167,6 +182,11 @@ def queue_leader_escalation(q, group, member, since, now, devices):
     return True
 
 
+def melbourne_time(ms):
+    """A time in Unix milliseconds as people in Melbourne read it, like "15 Jan 19:05 Melbourne time"."""
+    return datetime.fromtimestamp(ms / 1000, ALERT_TIME_ZONE).strftime("%d %b %H:%M Melbourne time")
+
+
 def still_wanted(q, push_row, now):
     """Whether a queued push should still be sent.
 
@@ -178,7 +198,8 @@ def still_wanted(q, push_row, now):
     group = q("SELECT * FROM trip_groups WHERE id=?", (push_row["group_id"],)).fetchone()
     if not group or trip_state(group) != "in_progress":
         return False
-    if push_row["type"] == LEADER_ESCALATION and push_row["recipient"] != group["leader_phone"]:
+    if push_row["type"] == LEADER_ESCALATION and not gets_escalation(
+            group, push_row["phone"], push_row["recipient"]):
         return False
     member = q("SELECT * FROM trip_members WHERE group_id=? AND phone=?",
                (push_row["group_id"], push_row["phone"])).fetchone()

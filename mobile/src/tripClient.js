@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import * as Battery from 'expo-battery';
 import { API_URL } from './config';
+import { networkSignal } from './networkSignal';
 import { clearSession, getToken, loadSession } from './session';
 import { readTelephony } from './telephony';
 
@@ -55,21 +56,13 @@ export async function queueCheckIn(location, observedAt, heartbeatAt, context, c
     Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN),
     Battery.isLowPowerModeEnabledAsync().catch(() => null),
   ]);
-  const strength = network?.details?.strength;
-  // The server accepts good, fair, weak, none or unavailable. With no strength reading the field is left
-  // out and the radio reading (telephony) decides, else the server stores "unavailable".
-  let signal;
-  if (network?.isConnected === false) signal = 'none';
-  else if (Number.isFinite(strength) && strength >= 0) {
-    signal = strength < 30 ? 'weak' : strength < 65 ? 'fair' : 'good';
-  }
   const id = heartbeatAt == null
     ? `${observedAt}-${Math.random().toString(36).slice(2)}`
     : `${heartbeatAt}-heartbeat`;
   // id and heartbeatAt are bookkeeping for this phone's queue. observedAt is also sent, so the server
   // dates the check-in by when it was taken and not by when it arrives.
   const sample = {
-    id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), signal, location,
+    id, observedAt, ...(heartbeatAt == null ? {} : { heartbeatAt }), ...networkSignal(network), location,
     battery: battery >= 0 ? Math.round(battery * 100) : null,
     // Plugged in (charging or full) is true, on battery is false, anything else is null (not known).
     charging: batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL ? true
@@ -121,11 +114,11 @@ async function sendPending(context) {
   for (const key of keys) {
     const value = await AsyncStorage.getItem(key);
     if (!value) continue;
-    const { observedAt, signal, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
+    const { observedAt, signal, wifi, location, battery, charging, lowPowerMode, telephony } = JSON.parse(value);
     // sentAt is this phone's clock now. The server takes sentAt - observedAt as the sample's age, so a
     // wrong phone clock does not matter.
     const body = { observedAt, sentAt: Date.now(), signal: serverSignal(signal), location, battery,
-      charging, lowPowerMode, telephony };
+      charging, lowPowerMode, telephony, wifi };
     try {
       await api(`/groups/${context.groupId}/check-in`, body, 'POST');
     } catch (error) {

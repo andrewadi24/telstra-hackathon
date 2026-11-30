@@ -14,7 +14,6 @@ import {
   MemberListItem,
   MemberStatusSheet,
   ScreenHeader,
-  SignalBarsIcon,
   StatusSummaryCard,
   TripCard,
 } from '../components';
@@ -25,6 +24,8 @@ const STALE_MINUTES = 10;
 const STATUS_PRIORITY = {
   off_route: 0,
   no_signal: 0,
+  no_signal_warning: 1,
+  low_battery: 1,
   weak: 1,
   fair: 2,
   good: 2,
@@ -95,6 +96,7 @@ export function GroupDetailScreen({
   const [statusFilter, setStatusFilter] = useState(null);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const selectedMember = members.find(member => member.id === selectedMemberId);
+  const showMemberStatus = !groupId || state === 'in_progress';
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -195,16 +197,9 @@ export function GroupDetailScreen({
               />
               <StatusSummaryCard
                 count={counts.warn}
-                label="Weak signal"
+                label="Warnings"
                 countTone="warn"
-                icon={
-                  <SignalBarsIcon
-                    size={18}
-                    strength={2}
-                    activeColor={colors.warn}
-                    inactiveColor="#4D5550"
-                  />
-                }
+                icon={<AlertTriangleIcon size={20} color={colors.warn} />}
                 selected={statusFilter === 'warn'}
                 onPress={() => toggleFilter('warn')}
               />
@@ -263,9 +258,9 @@ export function GroupDetailScreen({
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}
-                      showBadge={!groupId || state === 'in_progress'}
+                      showBadge={showMemberStatus}
                       showDivider={index < visibleMembers.length - 1}
-                      onBadgePress={() => setSelectedMemberId(member.id)}
+                      onPress={showMemberStatus ? () => setSelectedMemberId(member.id) : undefined}
                     />
                   );
                 })}

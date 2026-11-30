@@ -448,6 +448,33 @@ def test_a_weak_radio_reading_raises_weak_signal_even_if_the_phone_says_good(tri
     assert trip.member(trip.sam)["issues"] == ["weak_signal"]
 
 
+def test_wifi_strength_takes_priority_over_cellular_service_and_changes_with_transport(trip):
+    offline_radio = {**RADIO, "serviceState": "out_of_service", "rsrp": None}
+    for strength, tier, issues in (
+        (0, "weak", ["weak_signal"]), (29, "weak", ["weak_signal"]),
+        (30, "fair", []), (64, "fair", []), (65, "good", []), (100, "good", []),
+    ):
+        assert trip.check_in(trip.sam_auth, wifi={"strength": strength}, telephony=offline_radio).status_code == 200
+        member = trip.member(trip.sam)
+        assert (member["signal"], member["issues"]) == (tier, issues)
+        assert member["telemetry"]["signalSource"] == "wifi"
+        assert member["telemetry"]["telephony"] == offline_radio
+
+    trip.check_in(trip.sam_auth, telephony=offline_radio)
+    member = trip.member(trip.sam)
+    assert (member["signal"], member["telemetry"]["signalSource"]) == ("none", "telephony")
+
+
+def test_wifi_without_a_usable_strength_stays_unknown(trip):
+    for strength in (None, True, "100", -1, 101):
+        reply = trip.check_in(trip.sam_auth, wifi={"strength": strength}, telephony=RADIO)
+        assert reply.status_code == 200
+        member = trip.member(trip.sam)
+        assert (member["signal"], member["telemetry"]["signalSource"], member["issues"]) == (
+            "unavailable", "wifi", [],
+        )
+
+
 def test_without_a_usable_reading_the_phones_own_signal_is_used(trip):
     trip.check_in(trip.sam_auth, signal="weak", telephony={**RADIO, "serviceState": "permission_denied"})
     sam = trip.member(trip.sam)

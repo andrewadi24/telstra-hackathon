@@ -11,7 +11,10 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
@@ -49,18 +52,31 @@ internal object DeviceSnapshot {
     val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     body.put("lowPowerMode", power.isPowerSaveMode)
 
-    // Otherwise "signal" is left out and the server works the tier out from telephony.
-    if (!connected(context)) body.put("signal", "none")
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val network = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+    if (network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+      body.put("wifi", JSONObject().put("strength", wifiStrength(context, network) ?: JSONObject.NULL))
+    } else if (network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
+      body.put("signal", "none")
+    }
     body.put("telephony", JSONObject(TelephonyReader.read(context)))
     // When this sample was taken. It may be sent much later, so the server needs to know.
     body.put("observedAt", System.currentTimeMillis())
     return body
   }
 
-  private fun connected(context: Context): Boolean {
-    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val capabilities = manager.getNetworkCapabilities(manager.activeNetwork ?: return false)
-    return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+  @Suppress("DEPRECATION") // Use the same 100 levels as NetInfo and support Android before API 31.
+  private fun wifiStrength(context: Context, network: NetworkCapabilities): Int? {
+    val rssi = try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        (network.transportInfo as? WifiInfo)?.rssi?.takeIf { it in -126..-1 } ?: network.signalStrength
+      } else {
+        context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.rssi
+      }
+    } catch (_: SecurityException) {
+      null
+    }
+    return rssi?.takeIf { it in -126..-1 }?.let { WifiManager.calculateSignalLevel(it, 100) }
   }
 
   fun hasLocationPermission(context: Context) =

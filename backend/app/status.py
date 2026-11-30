@@ -53,15 +53,23 @@ def radio_score(rsrp, rsrq=None):
     return 100 * (RSRP_WEIGHT * power + (1 - RSRP_WEIGHT) * quality)
 
 
-def signal_tier(telephony, reported):
+def signal_tier(telephony, reported, wifi=None):
     """The member's signal as (tier, source). Tier is good, fair, weak, none or unavailable.
 
+    An active Wi-Fi connection takes priority. Missing Wi-Fi strength leaves the tier unknown.
     `telephony` is the phone's own radio reading (or None). It decides when it gives a usable
     answer: no normal service is "none", and an in-service reading is scored from RSRP and RSRQ.
     Otherwise (no reading, a permission problem, no RSRP) the tier the phone worked out from its
     network connection, `reported`, is used. With nothing usable the tier is "unavailable".
-    The source is "telephony" or "phone", and None when the tier is "unavailable".
+    The source identifies the reported connection, or is None when no source is known.
     """
+    if isinstance(wifi, dict):
+        strength = wifi.get("strength")
+        if type(strength) not in (int, float) or not 0 <= strength <= 100:
+            return UNAVAILABLE, "wifi"
+        tier = "weak" if strength < 30 else "fair" if strength < 65 else "good"
+        return tier, "wifi"
+
     state = (telephony or {}).get("serviceState")
     rsrp = (telephony or {}).get("rsrp")
     if state in NO_SERVICE_STATES:

@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
-import { NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
+import { AlertTriangleIcon, NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
 
 const BADGE_CONFIG = {
   off_route: {
@@ -10,10 +10,22 @@ const BADGE_CONFIG = {
     renderIcon: (fg) => <OffRouteIcon size={13} color={fg} />,
   },
   no_signal: {
-    label: 'No Signal',
+    label: 'Unreachable',
     bg: colors.dangerBg,
     fg: colors.white,
     renderIcon: (fg) => <NoSignalIcon size={13} color={fg} />,
+  },
+  no_signal_warning: {
+    label: 'No signal',
+    bg: colors.warnBadgeBg,
+    fg: colors.warn,
+    renderIcon: (fg) => <NoSignalIcon size={13} color={fg} />,
+  },
+  low_battery: {
+    label: 'Low battery',
+    bg: colors.warnBadgeBg,
+    fg: colors.warn,
+    renderIcon: (fg) => <AlertTriangleIcon size={13} color={fg} />,
   },
   weak: {
     label: 'Weak',
@@ -50,9 +62,13 @@ BADGE_CONFIG.unavailable = {
   ),
 };
 
-export function StatusBadge({ variant = 'good', label, onPress, style }) {
+export function getStatusBadgeLabel(variant, label) {
+  return label ?? BADGE_CONFIG[variant]?.label ?? BADGE_CONFIG.good.label;
+}
+
+export function StatusBadge({ variant = 'good', label, onPress, style, accessible = true }) {
   const config = BADGE_CONFIG[variant] ?? BADGE_CONFIG.good;
-  const displayLabel = label ?? config.label;
+  const displayLabel = getStatusBadgeLabel(variant, label);
 
   const content = (
     <>
@@ -85,7 +101,9 @@ export function StatusBadge({ variant = 'good', label, onPress, style }) {
   return (
     <View
       style={[styles.badge, { backgroundColor: config.bg }, style]}
-      accessible
+      accessible={accessible}
+      accessibilityElementsHidden={!accessible}
+      importantForAccessibility={accessible ? 'auto' : 'no-hide-descendants'}
       accessibilityLabel={displayLabel}
     >
       {content}

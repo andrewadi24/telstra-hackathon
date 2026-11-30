@@ -5,7 +5,9 @@ Group hiking safety app for Telstra IoT Fest 2026.
 ```
 .
 ├── mobile/    # React Native app (Expo, JavaScript)
-└── backend/   # Flask API
+├── backend/   # Flask API
+├── data/      # Modelled Telstra coverage for the demo area (see data/README.md)
+└── scripts/   # VPS setup and the coverage data build (scripts/coverage/)
 ```
 
 ## Mobile (Expo)
@@ -26,6 +28,50 @@ To use a different backend address, set `EXPO_PUBLIC_API_URL` in `mobile/.env`,
 for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`.
 Production builds use the VPS configured in `mobile/eas.json`.
 
+### Coverage map
+
+The Maps tab shows Telstra's **modelled** outdoor coverage as at 31 January 2026, from the ACCC
+(CC BY 2.5 AU), for Melbourne to Lerderderg Gorge. It is a prediction, not a measurement.
+
+| On the map | Meaning |
+|---|---|
+| Red shading | Dead zone: no predicted 4G (including spots with 5G only) |
+| Plain map inside the dashed box | Predicted coverage |
+| Grey outside the box | No data |
+
+Corners of the shaded areas are rounded for drawing only, moving an edge by at most 40 m. Status
+lookups and route colouring use the exact shapes.
+
+Tap the map to read the status of a spot. A planned route turns red where no coverage is
+predicted. **Demo walk** replays a simulated hiker walking into a dead zone and back. It is for
+demonstrations: it does not change the phone's location, check in or tell the group anything.
+
+#### Outages and planned work
+
+The map also shows what Telstra's IoT Network Availability API reports for a suburb: an outage or
+planned maintenance now, work in the next 24 hours, later work, or nothing reported. It checks the
+suburb of the tapped spot (or your own) and the suburbs a planned route crosses, at most 12 of them.
+It does not scan the whole map.
+
+| On the map | Meaning |
+|---|---|
+| Orange shading | An outage or maintenance affecting 4G now, in a checked suburb |
+
+- "No reported outages" says nothing about signal: a suburb can be clear and still be a dead zone.
+- A check that fails shows "Couldn't check", never "no outages".
+- 5G-only events are mentioned but not shaded, because the coverage layer is 4G.
+- **Demo walk** shows made-up maintenance in the suburb where it starts, labelled SIMULATED.
+- It only informs the map. It does not change anyone's status or alerts.
+
+The app asks the backend, which holds the Telstra credentials: set `TELSTRA_CLIENT_ID` and
+`TELSTRA_CLIENT_SECRET` in `backend/.env` (see `.env.example`) and restart it. The client needs the
+scope `iot-naap-network-availability:read`. Without them the map says it couldn't check.
+
+The layers and suburb boundaries are bundled in the app (`mobile/src/coverage/data/`), so coverage
+lookups need no network, but the outage check and the background map do. To change the area or update the data, see
+[data/README.md](data/README.md) and rebuild the app. The demo walk
+(`mobile/src/coverage/demoWalk.js`) is a fixed path, so a new area needs a new path.
+
 ## Backend (Flask)
 
 A group is one trip. People register with a phone number and password, create or
@@ -42,7 +88,10 @@ Each member is `ok` or has a `warning` with a list of issues:
 | `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
 
 After 30 minutes of unreachability, the trip leader's registered app devices receive a push with
-the hiker's name, group, when the phone became unreachable (UTC), and their saved emergency contact.
+the hiker's name, group, when the phone became unreachable (Melbourne time), and their saved
+emergency contact.
+If the leader is the one who cannot be reached, every other member's registered devices receive it
+instead.
 After a missed check-in clears, the group shows when the hiker reconnected.
 
 A phone with no connection queues its check-ins and sends them later, so each one is dated by

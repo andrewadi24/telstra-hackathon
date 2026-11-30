@@ -1,8 +1,10 @@
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import NetInfo from '@react-native-community/netinfo';
-import * as Location from 'expo-location';
-import { ensureLocationPermission, hasLocationPermission } from '../locationPermission';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import * as Location from "expo-location";
+import {
+  ensureLocationPermission,
+  hasLocationPermission,
+} from "../locationPermission";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -16,44 +18,97 @@ import {
   Text,
   TextInput,
   View,
-} from 'react-native';
-import { MapLibreView } from '../components';
+} from "react-native";
+import { MapLibreView } from "../components";
 import {
-  analyzeRouteSignal,
-  buildNetworkZones,
-  computeDeadzoneDetour,
+  analyzeRouteCoverage,
+  COVERAGE_AREA,
+  COVERAGE_LAYERS,
+  COVERAGE_STATUS,
+  coverageAt,
+  OUTAGE_COLOR,
+  suburbAt,
+  suburbsAlongRoute,
+} from "../coverage";
+import { MAX_ROUTE_SUBURBS, summarizeRoute } from "../coverage/availability";
+import { DEMO_WALK_BOUNDS } from "../coverage/demoWalk";
+import { DEMO_OUTAGE_SUBURB, useDemoWalk } from "../coverage/useDemoWalk";
+import { useNetworkAvailability } from "../coverage/useNetworkAvailability";
+import {
   DEFAULT_CENTER,
   fetchWalkingRoute,
   formatCoordLabel,
   formatDistance,
   formatDuration,
   searchPlaces,
-  SIGNAL_META,
-} from '../mapUtils';
-import { colors } from '../theme/colors';
+} from "../mapUtils";
+import { colors } from "../theme/colors";
 
-function signalFromNetInfo(network) {
-  if (!network) return null;
-  if (network.isConnected === false) return 'no_signal';
-  const strength = network?.details?.strength;
-  if (Number.isFinite(strength) && strength >= 0) {
-    if (strength < 30) return 'weak';
-    if (strength < 65) return 'fair';
-    return 'good';
+const ROUTE_REQUEST_INTERVAL_MS = 1000;
+
+const NETWORK_LEVEL_COLORS = {
+  outage: OUTAGE_COLOR,
+  maintenance: OUTAGE_COLOR,
+  soon: colors.warn,
+  minor: colors.textSecondary,
+  later: colors.textSecondary,
+  clear: colors.textPrimary,
+};
+const NETWORK_TONE_COLORS = {
+  alert: OUTAGE_COLOR,
+  warn: colors.warn,
+  plain: colors.textSecondary,
+};
+
+function LegendItem({ color, label }) {
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.legendSwatch, { backgroundColor: color }]} />
+      <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
+}
+
+// What Telstra reports for the suburb in the readout.
+function SuburbNetwork({ result }) {
+  if (!result) {
+    return (
+      <Text style={styles.readoutDetail}>
+        Network status not checked: no suburb data here
+      </Text>
+    );
   }
-  return network.isConnected ? 'good' : null;
+  const { suburb, status, summary, message } = result;
+  let label = "Checking network status...";
+  let detail = null;
+  let color = colors.textSecondary;
+  if (status === "error") {
+    label = "Couldn't check network status";
+    detail = message;
+    color = colors.warn;
+  } else if (status === "ok") {
+    ({ label, detail } = summary);
+    color = NETWORK_LEVEL_COLORS[summary.level];
+  }
+  return (
+    <View accessibilityLiveRegion="polite">
+      <Text style={styles.readoutText}>
+        {suburb.name} {suburb.postcode}: <Text style={{ color }}>{label}</Text>
+      </Text>
+      {detail ? <Text style={styles.readoutDetail}>{detail}</Text> : null}
+    </View>
+  );
 }
 
 export function MapsScreen() {
   const [userLocation, setUserLocation] = useState(null);
-  const [userSignal, setUserSignal] = useState(null);
   const [locationDenied, setLocationDenied] = useState(false);
   const [locationGranted, setLocationGranted] = useState(false);
 
   const [startPoint, setStartPoint] = useState(null);
   const [destinationPoint, setDestinationPoint] = useState(null);
-  const [startQuery, setStartQuery] = useState('');
-  const [destQuery, setDestQuery] = useState('');
+  const [startQuery, setStartQuery] = useState("");
+  const [destQuery, setDestQuery] = useState("");
   const [activeField, setActiveField] = useState(null); // 'start' | 'dest' | null
   const [pickMode, setPickMode] = useState(null); // 'start' | 'dest' | null
 
@@ -61,13 +116,35 @@ export function MapsScreen() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
 
-  const [avoidDeadzones, setAvoidDeadzones] = useState(true);
   const [routeData, setRouteData] = useState(null);
   const [routing, setRouting] = useState(false);
+  const lastRouteRequestAt = useRef(-Infinity);
 
   const [followSelf, setFollowSelf] = useState(true);
-  const [showSignalLayer, setShowSignalLayer] = useState(true);
-  const [mapStyle, setMapStyle] = useState('positron');
+  const [showCoverage, setShowCoverage] = useState(true);
+  const [tappedSpot, setTappedSpot] = useState(null);
+  const demo = useDemoWalk();
+  const { stop: stopDemo } = demo;
+  const hasRouteEndpoints = Boolean(startPoint && destinationPoint);
+  const showDemo = Boolean(demo.hiker && !hasRouteEndpoints);
+  const sameRouteEndpoints =
+    hasRouteEndpoints &&
+    startPoint.latitude === destinationPoint.latitude &&
+    startPoint.longitude === destinationPoint.longitude;
+  const endpointKey = hasRouteEndpoints
+    ? `${startPoint.latitude},${startPoint.longitude}:${destinationPoint.latitude},${destinationPoint.longitude}`
+    : null;
+  const hasZeroLengthRoute =
+    sameRouteEndpoints ||
+    (routeData?.endpointKey === endpointKey &&
+      routeData.analysis.totalMeters === 0);
+  const visibleRoute =
+    hasRouteEndpoints &&
+    !hasZeroLengthRoute &&
+    routeData?.analysis.totalMeters > 0
+      ? routeData
+      : null;
+  const [mapStyle, setMapStyle] = useState("positron");
   const [statusNotice, setStatusNotice] = useState(null);
 
   // The search panel's position: 0 is full screen, 1 is down at the resting panel.
@@ -77,7 +154,8 @@ export function MapsScreen() {
   const restingHeightRef = useRef(0);
   const dragStartRef = useRef(0);
   // How far the top of the panel moves between those two positions.
-  const searchSheetTravel = () => Math.max(0, rootHeightRef.current - restingHeightRef.current);
+  const searchSheetTravel = () =>
+    Math.max(0, rootHeightRef.current - restingHeightRef.current);
 
   const expandSearch = useCallback(() => {
     Animated.spring(searchSheetPosition, {
@@ -109,7 +187,8 @@ export function MapsScreen() {
     const settle = (_, gesture) => {
       // A flick decides by direction, a slow drag by how far down the panel is.
       const flicked = Math.abs(gesture.vy) > 0.5;
-      if (flicked ? gesture.vy > 0 : positionAfter(gesture.dy) > 0.3) collapseSearch();
+      if (flicked ? gesture.vy > 0 : positionAfter(gesture.dy) > 0.3)
+        collapseSearch();
       else expandSearch();
     };
     searchSheetPan.current = PanResponder.create({
@@ -166,7 +245,9 @@ export function MapsScreen() {
     hasLocationPermission().then((granted) => {
       if (active && granted) setLocationGranted(true);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -178,39 +259,45 @@ export function MapsScreen() {
       try {
         setLocationDenied(false);
 
-        const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (active && lastKnown?.coords) {
+        const lastKnown = await Location.getLastKnownPositionAsync().catch(
+          () => null,
+        );
+        if (!active) return;
+        if (lastKnown?.coords) {
           const fix = {
             latitude: lastKnown.coords.latitude,
             longitude: lastKnown.coords.longitude,
             accuracy: lastKnown.coords.accuracy ?? 25,
           };
           setUserLocation(fix);
-          setStartPoint((prev) =>
-            prev ?? { ...fix, label: 'My location', isCurrentLocation: true }
+          setStartPoint(
+            (prev) =>
+              prev ?? { ...fix, label: "My location", isCurrentLocation: true },
           );
-          setStartQuery((prev) => prev || 'My location');
+          setStartQuery((prev) => prev || "My location");
           setStatusNotice(null);
         }
 
         const current = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
         }).catch(() => null);
-        if (active && current?.coords) {
+        if (!active) return;
+        if (current?.coords) {
           const fix = {
             latitude: current.coords.latitude,
             longitude: current.coords.longitude,
             accuracy: current.coords.accuracy ?? 25,
           };
           setUserLocation(fix);
-          setStartPoint((prev) =>
-            prev ?? { ...fix, label: 'My location', isCurrentLocation: true }
+          setStartPoint(
+            (prev) =>
+              prev ?? { ...fix, label: "My location", isCurrentLocation: true },
           );
-          setStartQuery((prev) => prev || 'My location');
+          setStartQuery((prev) => prev || "My location");
           setStatusNotice(null);
         }
 
-        watcher = await Location.watchPositionAsync(
+        const subscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
             timeInterval: 5000,
@@ -226,12 +313,14 @@ export function MapsScreen() {
             setUserLocation(fix);
             setStartPoint((prev) =>
               prev?.isCurrentLocation
-                ? { ...fix, label: 'My location', isCurrentLocation: true }
-                : prev
+                ? { ...fix, label: "My location", isCurrentLocation: true }
+                : prev,
             );
             setStatusNotice(null);
-          }
+          },
         );
+        if (active) watcher = subscription;
+        else subscription.remove();
       } catch {
         if (active) setLocationDenied(true);
       }
@@ -246,22 +335,6 @@ export function MapsScreen() {
   }, [locationGranted]);
 
   useEffect(() => {
-    let active = true;
-    NetInfo.fetch()
-      .then((net) => {
-        if (active) setUserSignal(signalFromNetInfo(net));
-      })
-      .catch(() => {});
-    const unsubscribeNet = NetInfo.addEventListener((net) => {
-      if (active) setUserSignal(signalFromNetInfo(net));
-    });
-    return () => {
-      active = false;
-      unsubscribeNet();
-    };
-  }, []);
-
-  useEffect(() => {
     if (followSelf && userLocation) {
       requestCamera({
         latitude: userLocation.latitude,
@@ -271,47 +344,39 @@ export function MapsScreen() {
     }
   }, [followSelf, userLocation, requestCamera]);
 
-  const zonesRef = useRef([]);
-  const zoneAnchorRef = useRef(null);
-
+  // Where search results are centred. It moves only after a real change of place, so a new GPS
+  // fix does not repeat the search.
+  const anchorRef = useRef(null);
   const anchorCenter = useMemo(() => {
     const candidate = startPoint ?? userLocation ?? DEFAULT_CENTER;
-    const prev = zoneAnchorRef.current;
+    const prev = anchorRef.current;
     if (
       !prev ||
       Math.abs(candidate.latitude - prev.latitude) > 0.01 ||
       Math.abs(candidate.longitude - prev.longitude) > 0.01
     ) {
-      zoneAnchorRef.current = candidate;
+      anchorRef.current = candidate;
     }
-    return zoneAnchorRef.current;
+    return anchorRef.current;
   }, [startPoint, userLocation]);
 
-  const zones = useMemo(() => {
-    const built = buildNetworkZones(anchorCenter, [], null, null);
-    zonesRef.current = built;
-    return built;
-  }, [anchorCenter]);
-
+  const searchQuery =
+    activeField === "start"
+      ? startQuery
+      : activeField === "dest"
+        ? destQuery
+        : "";
   useEffect(() => {
-    if (!activeField) {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
-    const query = activeField === 'start' ? startQuery : destQuery;
-    if (!query || query.trim().length < 2 || query === 'My location') {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
+    setSearching(false);
+    setSearchResults([]);
+    setSearchError(null);
+    if (searchQuery.trim().length < 2 || searchQuery === "My location") return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       setSearching(true);
-      setSearchError(null);
       try {
-        const results = await searchPlaces(query, anchorCenter);
+        const results = await searchPlaces(searchQuery, anchorCenter);
         if (!cancelled) setSearchResults(results);
       } catch {
         if (!cancelled) {
@@ -327,29 +392,26 @@ export function MapsScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeField, startQuery, destQuery, anchorCenter]);
+  }, [activeField, searchQuery, anchorCenter]);
 
   useEffect(() => {
-    if (!startPoint || !destinationPoint) {
+    if (hasRouteEndpoints) stopDemo();
+    if (!hasRouteEndpoints || sameRouteEndpoints) {
       setRouteData(null);
+      setRouting(false);
       return;
     }
 
     let cancelled = false;
+    setRouting(true);
     async function computeRoute() {
-      setRouting(true);
-      const detour = avoidDeadzones
-        ? computeDeadzoneDetour(startPoint, destinationPoint, zones)
-        : null;
-      const waypoints = detour
-        ? [startPoint, detour, destinationPoint]
-        : [startPoint, destinationPoint];
-
-      const fetched = await fetchWalkingRoute(waypoints);
+      lastRouteRequestAt.current = performance.now();
+      const fetched = await fetchWalkingRoute([startPoint, destinationPoint]);
       if (cancelled || !fetched) return;
 
-      const analysis = analyzeRouteSignal(fetched.coordinates, zones);
-      setRouteData({ ...fetched, analysis });
+      const analysis = analyzeRouteCoverage(fetched.coordinates);
+      const crossed = suburbsAlongRoute(fetched.coordinates);
+      setRouteData({ ...fetched, analysis, crossed, endpointKey });
       setRouting(false);
 
       setFollowSelf(false);
@@ -358,17 +420,23 @@ export function MapsScreen() {
       });
     }
 
-    computeRoute();
+    // The public routing service allows one request per second. Keep the latest endpoints.
+    const wait = Math.max(
+      0,
+      lastRouteRequestAt.current +
+        ROUTE_REQUEST_INTERVAL_MS -
+        performance.now(),
+    );
+    const timer = setTimeout(computeRoute, Math.ceil(wait));
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
-    startPoint?.latitude,
-    startPoint?.longitude,
-    destinationPoint?.latitude,
-    destinationPoint?.longitude,
-    avoidDeadzones,
-    zones,
+    hasRouteEndpoints,
+    sameRouteEndpoints,
+    endpointKey,
+    stopDemo,
     requestCamera,
   ]);
 
@@ -376,13 +444,13 @@ export function MapsScreen() {
   function openSearchFullScreen() {
     setOpenedByDrag(true);
     searchSheetPosition.setValue(1); // Start at the resting height so the panel slides up.
-    setActiveField(startPoint ? 'dest' : 'start');
+    setActiveField(startPoint ? "dest" : "start");
     expandSearch();
   }
   openSearchRef.current = openSearchFullScreen;
 
   function applyPoint(field, point) {
-    if (field === 'start') {
+    if (field === "start") {
       setStartPoint(point);
       setStartQuery(point.label);
     } else {
@@ -391,7 +459,6 @@ export function MapsScreen() {
     }
     setActiveField(null);
     setPickMode(null);
-    setSearchResults([]);
     Keyboard.dismiss();
   }
 
@@ -409,7 +476,9 @@ export function MapsScreen() {
       if (!locationGranted && !(await requestLocation())) return;
       const pos =
         (await Location.getLastKnownPositionAsync().catch(() => null)) ||
-        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null));
+        (await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        }).catch(() => null));
       here = pos?.coords;
     }
     if (!here) {
@@ -419,7 +488,7 @@ export function MapsScreen() {
     applyPoint(field, {
       latitude: here.latitude,
       longitude: here.longitude,
-      label: 'My location',
+      label: "My location",
       isCurrentLocation: true,
     });
   }
@@ -429,20 +498,39 @@ export function MapsScreen() {
     const prevDest = destinationPoint;
     setStartPoint(prevDest);
     setDestinationPoint(prevStart);
-    setStartQuery(prevDest?.label ?? '');
-    setDestQuery(prevStart?.label ?? '');
+    setStartQuery(prevDest?.label ?? "");
+    setDestQuery(prevStart?.label ?? "");
   }
 
   function handleClearRoute() {
     setDestinationPoint(null);
-    setDestQuery('');
+    setDestQuery("");
     setRouteData(null);
     setActiveField(null);
     setPickMode(null);
   }
 
+  function handleToggleDemo() {
+    if (showDemo) {
+      stopDemo();
+      return;
+    }
+    // A planned route or the follow-me camera would pull the map away from the walk.
+    handleClearRoute();
+    setFollowSelf(false);
+    setTappedSpot(null);
+    requestCamera({
+      bounds: DEMO_WALK_BOUNDS,
+      padding: { top: 220, bottom: 100, left: 48, right: 72 },
+    });
+    demo.start();
+  }
+
   function handleMapTap(coord) {
-    if (!pickMode) return;
+    if (!pickMode) {
+      setTappedSpot(coord);
+      return;
+    }
     applyPoint(pickMode, {
       latitude: coord.latitude,
       longitude: coord.longitude,
@@ -451,16 +539,16 @@ export function MapsScreen() {
   }
 
   async function handleCenterOnMe() {
-    setStatusNotice(userLocation ? null : 'Checking GPS...');
+    setStatusNotice(userLocation ? null : "Checking GPS...");
     try {
       if (!(await requestLocation())) {
         setStatusNotice(null);
         return;
       }
       const pos =
-        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(
-          () => null
-        )) ||
+        (await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        }).catch(() => null)) ||
         (await Location.getLastKnownPositionAsync().catch(() => null));
       if (pos?.coords) {
         const fix = {
@@ -471,61 +559,98 @@ export function MapsScreen() {
         setUserLocation(fix);
         setStartPoint((prev) =>
           prev?.isCurrentLocation
-            ? { ...fix, label: 'My location', isCurrentLocation: true }
-            : prev
+            ? { ...fix, label: "My location", isCurrentLocation: true }
+            : prev,
         );
         setFollowSelf(true);
         setStatusNotice(null);
-        requestCamera({ latitude: fix.latitude, longitude: fix.longitude, zoom: 15 });
+        requestCamera({
+          latitude: fix.latitude,
+          longitude: fix.longitude,
+          zoom: 15,
+        });
       } else {
-        setStatusNotice('No GPS fix yet. Set a location in emulator Extended Controls.');
+        setStatusNotice(
+          "No GPS fix yet. Set a location in emulator Extended Controls.",
+        );
       }
     } catch {
-      setStatusNotice('Unable to read GPS location.');
+      setStatusNotice("Unable to read GPS location.");
     }
   }
 
-  const quickWaypoints = useMemo(() => {
-    if (!activeField) return [];
-    const base = userLocation ?? DEFAULT_CENTER;
-    return [
-      {
-        id: 'quick-trailhead',
-        label: 'Trailhead Hub',
-        detail: 'Start point near map center',
-        latitude: base.latitude,
-        longitude: base.longitude,
-      },
-      {
-        id: 'quick-ridge',
-        label: 'North Ridge Lookout',
-        detail: 'Route across coverage zones',
-        latitude: base.latitude + 0.0095,
-        longitude: base.longitude + 0.0072,
-      },
-    ];
-  }, [activeField, userLocation]);
-
   const routeSignalBanner = useMemo(() => {
-    if (!routeData) return null;
-    const { status, deadzoneHits, weakHits, breakdown } = routeData.analysis;
-    if (status === 'deadzone') {
+    if (!visibleRoute) return null;
+    const { meters, gapCount, totalMeters } = visibleRoute.analysis;
+    if (gapCount > 0) {
       return {
-        tone: 'danger',
-        title: `Crosses ${deadzoneHits.length} demo deadzone${deadzoneHits.length > 1 ? 's' : ''}`,
+        tone: "danger",
+        title: `No predicted coverage for ${formatDistance(meters.gap)} (${gapCount} stretch${gapCount > 1 ? "es" : ""})`,
       };
     }
-    if (status === 'weak') {
+    if (meters.unknown > 0) {
       return {
-        tone: 'warn',
-        title: `Crosses ${weakHits.length} demo weak-signal area${weakHits.length > 1 ? 's' : ''}`,
+        tone: "warn",
+        title:
+          meters.unknown >= totalMeters
+            ? "No coverage data for this route"
+            : `No coverage data for ${formatDistance(meters.unknown)} of this route`,
       };
     }
-    if (status === 'unknown') {
-      return { title: breakdown.unknown === 1 ? 'Coverage unknown' : 'Coverage unknown along part of route' };
+    return { tone: "ok", title: "Predicted coverage along the whole route" };
+  }, [visibleRoute]);
+
+  // A tapped spot takes priority over the phone's own position.
+  const readoutSpot = tappedSpot ?? userLocation;
+  const readout = readoutSpot ? COVERAGE_STATUS[coverageAt(readoutSpot)] : null;
+  const spotSuburb = useMemo(
+    () => (readoutSpot ? suburbAt(readoutSpot) : null),
+    [readoutSpot],
+  );
+
+  // Telstra is only asked about what is being looked at: the readout's suburb and the route's.
+  const routeSuburbs =
+    visibleRoute?.crossed.suburbs.slice(0, MAX_ROUTE_SUBURBS) ?? [];
+  const wantsSpot =
+    showCoverage &&
+    spotSuburb &&
+    !routeSuburbs.some((suburb) => suburb.key === spotSuburb.key);
+  const network = useNetworkAvailability(
+    showDemo ? [] : [...(wantsSpot ? [spotSuburb] : []), ...routeSuburbs],
+  );
+  const networkFor = (suburb) =>
+    network.find((result) => result.suburb.key === suburb?.key);
+  const routeNetwork = visibleRoute
+    ? summarizeRoute({
+        results: routeSuburbs.map(networkFor),
+        total: visibleRoute.crossed.suburbs.length,
+        outside: visibleRoute.crossed.outside,
+      })
+    : null;
+
+  // The map is only sent new shading when it changes.
+  const shadedKey = showDemo
+    ? "demo"
+    : network
+        .filter((result) => result.summary?.areas.length)
+        .map((result) => `${result.suburb.key}@${result.at}`)
+        .join(";");
+  const outageAreas = useMemo(() => {
+    let areas = [];
+    if (showCoverage) {
+      areas = showDemo
+        ? [DEMO_OUTAGE_SUBURB.polygons]
+        : network.flatMap((result) => result.summary?.areas ?? []);
     }
-    return { tone: 'ok', title: breakdown.fair ? 'Fair signal in demo coverage' : 'Good signal in demo coverage' };
-  }, [routeData]);
+    return {
+      type: "FeatureCollection",
+      features: areas.map((coordinates) => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "MultiPolygon", coordinates },
+      })),
+    };
+  }, [showCoverage, shadedKey]);
 
   return (
     <View
@@ -538,38 +663,76 @@ export function MapsScreen() {
         <MapLibreView
           initialCenter={anchorCenter}
           mapStyle={mapStyle}
-          showSignalLayer={showSignalLayer}
-          zones={zones}
-          routeSegments={routeData?.analysis?.segments ?? []}
+          coverage={COVERAGE_LAYERS}
+          showCoverage={showCoverage}
+          outageAreas={outageAreas}
+          routeSegments={
+            showDemo ? demo.segments : (visibleRoute?.analysis.segments ?? [])
+          }
+          routeAttributed={
+            showDemo || Boolean(visibleRoute && !visibleRoute.isFallback)
+          }
           startPoint={startPoint}
           destinationPoint={destinationPoint}
           userLocation={userLocation}
+          simulatedHiker={showDemo ? demo.hiker : null}
           cameraRequest={cameraRequest}
           onMapTap={handleMapTap}
           onUserPan={() => setFollowSelf(false)}
         />
 
         <View style={styles.topLeftOverlay} pointerEvents="box-none">
-          {showSignalLayer ? (
-            <View style={styles.topSignalBar}>
-              <View style={styles.gradientTrack}>
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.no_signal.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.weak.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.fair.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.good.color }]} />
+          {showCoverage ? (
+            <View style={styles.legend}>
+              <View style={styles.legendRow}>
+                <LegendItem
+                  color={COVERAGE_STATUS.gap.color}
+                  label="No signal"
+                />
+                <LegendItem
+                  color={COVERAGE_STATUS.unknown.color}
+                  label="No data"
+                />
+                <LegendItem color={OUTAGE_COLOR} label="Outage / maintenance" />
               </View>
-              <View style={styles.gradientLabels}>
-                <Text style={styles.gradientLabelText}>Deadzone</Text>
-                <Text style={styles.gradientLabelText}>Weak</Text>
-                <Text style={styles.gradientLabelText}>Good</Text>
-              </View>
+            </View>
+          ) : null}
+
+          {showDemo ? (
+            <View
+              style={[
+                styles.demoCard,
+                { borderColor: COVERAGE_STATUS[demo.hiker.status].color },
+              ]}
+            >
+              <Text style={styles.demoTag}>
+                SIMULATION, not your location · {formatDistance(demo.meters)} of{" "}
+                {formatDistance(demo.totalMeters)}
+                {demo.finished ? " · finished" : ""}
+              </Text>
+              <Text
+                style={[
+                  styles.demoStatus,
+                  { color: COVERAGE_STATUS[demo.hiker.status].color },
+                ]}
+              >
+                {demo.hiker.status === "gap"
+                  ? "Hiker is in a predicted dead zone"
+                  : `Hiker: ${COVERAGE_STATUS[demo.hiker.status].label}`}
+              </Text>
+              <Text style={styles.demoOutage}>
+                SIMULATED planned maintenance
+                {demo.hiker.inOutage
+                  ? ": hiker is in the area"
+                  : ` in ${DEMO_OUTAGE_SUBURB.name}`}
+              </Text>
             </View>
           ) : null}
 
           {pickMode ? (
             <View style={styles.pickBanner}>
               <Text style={styles.pickBannerText}>
-                Tap map to set {pickMode === 'start' ? 'Start' : 'Destination'}
+                Tap map to set {pickMode === "start" ? "Start" : "Destination"}
               </Text>
               <Pressable
                 onPress={() => setPickMode(null)}
@@ -596,7 +759,11 @@ export function MapsScreen() {
                 accessibilityLabel="Dismiss notice"
                 style={styles.inlineIconBtn}
               >
-                <MaterialIcons name="close" size={18} color={colors.textPrimary} />
+                <MaterialIcons
+                  name="close"
+                  size={18}
+                  color={colors.textPrimary}
+                />
               </Pressable>
             </View>
           ) : null}
@@ -606,30 +773,39 @@ export function MapsScreen() {
           <Pressable
             onPress={() =>
               setMapStyle((s) =>
-                s === 'positron' ? 'liberty' : s === 'liberty' ? 'fiord' : 'positron'
+                s === "positron"
+                  ? "liberty"
+                  : s === "liberty"
+                    ? "fiord"
+                    : "positron",
               )
             }
             accessibilityRole="button"
             accessibilityLabel={`Switch map style (current: ${mapStyle})`}
-            style={({ pressed }) => [styles.pillHalfTop, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.pillHalfTop,
+              pressed && styles.pressed,
+            ]}
           >
             <MaterialIcons name="layers" size={21} color={colors.textPrimary} />
           </Pressable>
           <View style={styles.pillDivider} />
           <Pressable
-            onPress={() => setShowSignalLayer((v) => !v)}
+            onPress={() => setShowCoverage((v) => !v)}
             accessibilityRole="button"
-            accessibilityLabel={showSignalLayer ? 'Hide cellular signal overlay' : 'Show cellular signal overlay'}
+            accessibilityLabel={
+              showCoverage ? "Hide coverage map" : "Show coverage map"
+            }
             style={({ pressed }) => [
               styles.pillHalfBottom,
-              showSignalLayer && styles.pillHalfActive,
+              showCoverage && styles.pillHalfActive,
               pressed && styles.pressed,
             ]}
           >
             <MaterialIcons
               name="cell-tower"
               size={21}
-              color={showSignalLayer ? colors.surface : colors.textPrimary}
+              color={showCoverage ? colors.surface : colors.textPrimary}
             />
           </Pressable>
         </View>
@@ -650,12 +826,35 @@ export function MapsScreen() {
             color={followSelf ? colors.surface : colors.textPrimary}
           />
         </Pressable>
+
+        <Pressable
+          onPress={handleToggleDemo}
+          accessibilityRole="button"
+          accessibilityLabel={
+            showDemo ? "Stop the simulated walk" : "Start a simulated walk"
+          }
+          style={({ pressed }) => [
+            styles.demoBtn,
+            showDemo && styles.locationBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <MaterialIcons
+            name={showDemo ? "stop" : "directions-walk"}
+            size={20}
+            color={showDemo ? colors.surface : colors.textPrimary}
+          />
+          <Text style={showDemo ? styles.pillTextActive : styles.pillText}>
+            {showDemo ? "Stop demo" : "Demo walk"}
+          </Text>
+        </Pressable>
       </View>
 
       <Animated.View
         {...(activeField ? {} : restingSheetPan.current.panHandlers)}
         onLayout={(event) => {
-          if (!activeField) restingHeightRef.current = event.nativeEvent.layout.height;
+          if (!activeField)
+            restingHeightRef.current = event.nativeEvent.layout.height;
         }}
         style={[
           styles.bottomSheet,
@@ -664,17 +863,17 @@ export function MapsScreen() {
             top: searchSheetPosition.interpolate({
               inputRange: [0, 1],
               outputRange: [0, searchSheetTravel()],
-              extrapolate: 'clamp',
+              extrapolate: "clamp",
             }),
             borderTopLeftRadius: searchSheetPosition.interpolate({
               inputRange: [0, 1],
               outputRange: [0, 24],
-              extrapolate: 'clamp',
+              extrapolate: "clamp",
             }),
             borderTopRightRadius: searchSheetPosition.interpolate({
               inputRange: [0, 1],
               outputRange: [0, 24],
-              extrapolate: 'clamp',
+              extrapolate: "clamp",
             }),
           },
         ]}
@@ -704,33 +903,39 @@ export function MapsScreen() {
               <View style={styles.routeInputsCard}>
                 <View style={styles.inputsColumn}>
                   <View style={styles.inputRow}>
-                    <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+                    <View
+                      style={[styles.pointDot, { backgroundColor: colors.ok }]}
+                    />
                     <TextInput
                       value={startQuery}
                       onChangeText={(text) => {
                         setStartQuery(text);
-                        setActiveField('start');
+                        setActiveField("start");
                       }}
-                      onFocus={() => setActiveField('start')}
+                      onFocus={() => setActiveField("start")}
                       placeholder="Starting point"
                       placeholderTextColor={colors.textSecondary}
                       style={styles.input}
                       accessibilityLabel="Starting point"
                       returnKeyType="search"
-                      autoFocus={!openedByDrag && activeField === 'start'}
+                      autoFocus={!openedByDrag && activeField === "start"}
                     />
                     {startQuery ? (
                       <Pressable
                         onPress={() => {
                           setStartPoint(null);
-                          setStartQuery('');
-                          setActiveField('start');
+                          setStartQuery("");
+                          setActiveField("start");
                         }}
                         accessibilityRole="button"
                         accessibilityLabel="Clear starting point"
                         style={styles.inlineIconBtn}
                       >
-                        <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                        <MaterialIcons
+                          name="close"
+                          size={18}
+                          color={colors.textSecondary}
+                        />
                       </Pressable>
                     ) : null}
                   </View>
@@ -738,20 +943,25 @@ export function MapsScreen() {
                   <View style={styles.inputDivider} />
 
                   <View style={styles.inputRow}>
-                    <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+                    <View
+                      style={[
+                        styles.pointDot,
+                        { backgroundColor: colors.warn },
+                      ]}
+                    />
                     <TextInput
                       value={destQuery}
                       onChangeText={(text) => {
                         setDestQuery(text);
-                        setActiveField('dest');
+                        setActiveField("dest");
                       }}
-                      onFocus={() => setActiveField('dest')}
+                      onFocus={() => setActiveField("dest")}
                       placeholder="Destination"
                       placeholderTextColor={colors.textSecondary}
                       style={styles.input}
                       accessibilityLabel="Destination"
                       returnKeyType="search"
-                      autoFocus={!openedByDrag && activeField === 'dest'}
+                      autoFocus={!openedByDrag && activeField === "dest"}
                     />
                     {destQuery ? (
                       <Pressable
@@ -760,7 +970,11 @@ export function MapsScreen() {
                         accessibilityLabel="Clear destination"
                         style={styles.inlineIconBtn}
                       >
-                        <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                        <MaterialIcons
+                          name="close"
+                          size={18}
+                          color={colors.textSecondary}
+                        />
                       </Pressable>
                     ) : null}
                   </View>
@@ -770,9 +984,16 @@ export function MapsScreen() {
                   onPress={handleSwapPoints}
                   accessibilityRole="button"
                   accessibilityLabel="Swap starting point and destination"
-                  style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.swapBtn,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
+                  <MaterialIcons
+                    name="swap-vert"
+                    size={22}
+                    color={colors.textPrimary}
+                  />
                 </Pressable>
               </View>
             </View>
@@ -782,9 +1003,16 @@ export function MapsScreen() {
                 <Pressable
                   onPress={() => handleUseCurrentLocation(activeField)}
                   accessibilityRole="button"
-                  style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.quickChip,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <MaterialIcons name="my-location" size={16} color={colors.primary} />
+                  <MaterialIcons
+                    name="my-location"
+                    size={16}
+                    color={colors.primary}
+                  />
                   <Text style={styles.quickChipText}>Use my GPS</Text>
                 </Pressable>
                 <Pressable
@@ -794,9 +1022,16 @@ export function MapsScreen() {
                     Keyboard.dismiss();
                   }}
                   accessibilityRole="button"
-                  style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
+                  style={({ pressed }) => [
+                    styles.quickChip,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <MaterialIcons name="place" size={16} color={colors.primary} />
+                  <MaterialIcons
+                    name="place"
+                    size={16}
+                    color={colors.primary}
+                  />
                   <Text style={styles.quickChipText}>Pick on map</Text>
                 </Pressable>
                 <Pressable
@@ -808,20 +1043,31 @@ export function MapsScreen() {
                   accessibilityLabel="Close search"
                   style={styles.dismissSearchBtn}
                 >
-                  <MaterialIcons name="expand-more" size={22} color={colors.textSecondary} />
+                  <MaterialIcons
+                    name="expand-more"
+                    size={22}
+                    color={colors.textSecondary}
+                  />
                 </Pressable>
               </View>
 
               {searching ? (
                 <View style={styles.searchStatusRow}>
                   <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.searchStatusText}>Searching places...</Text>
+                  <Text style={styles.searchStatusText}>
+                    Searching places...
+                  </Text>
                 </View>
               ) : null}
 
-              {searchError ? <Text style={styles.searchErrorText}>{searchError}</Text> : null}
+              {searchError ? (
+                <Text style={styles.searchErrorText}>{searchError}</Text>
+              ) : null}
 
-              <ScrollView style={styles.suggestionsList} keyboardShouldPersistTaps="handled">
+              <ScrollView
+                style={styles.suggestionsList}
+                keyboardShouldPersistTaps="handled"
+              >
                 {searchResults.map((place) => (
                   <Pressable
                     key={place.id}
@@ -833,9 +1079,16 @@ export function MapsScreen() {
                       })
                     }
                     accessibilityRole="button"
-                    style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      styles.suggestionItem,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <MaterialIcons name="location-on" size={19} color={colors.textSecondary} />
+                    <MaterialIcons
+                      name="location-on"
+                      size={19}
+                      color={colors.textSecondary}
+                    />
                     <View style={styles.suggestionTextCol}>
                       <Text style={styles.suggestionTitle} numberOfLines={1}>
                         {place.label}
@@ -848,29 +1101,6 @@ export function MapsScreen() {
                     </View>
                   </Pressable>
                 ))}
-
-                {searchResults.length === 0 && !searching
-                  ? quickWaypoints.map((wp) => (
-                      <Pressable
-                        key={wp.id}
-                        onPress={() =>
-                          applyPoint(activeField, {
-                            latitude: wp.latitude,
-                            longitude: wp.longitude,
-                            label: wp.label,
-                          })
-                        }
-                        accessibilityRole="button"
-                        style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
-                      >
-                        <MaterialIcons name="terrain" size={19} color={colors.primary} />
-                        <View style={styles.suggestionTextCol}>
-                          <Text style={styles.suggestionTitle}>{wp.label}</Text>
-                          <Text style={styles.suggestionDetail}>{wp.detail}</Text>
-                        </View>
-                      </Pressable>
-                    ))
-                  : null}
               </ScrollView>
             </View>
           </>
@@ -878,14 +1108,16 @@ export function MapsScreen() {
           <View style={styles.routeInputsCard}>
             <View style={styles.inputsColumn}>
               <View style={styles.inputRow}>
-                <View style={[styles.pointDot, { backgroundColor: colors.ok }]} />
+                <View
+                  style={[styles.pointDot, { backgroundColor: colors.ok }]}
+                />
                 <TextInput
                   value={startQuery}
                   onChangeText={(text) => {
                     setStartQuery(text);
-                    setActiveField('start');
+                    setActiveField("start");
                   }}
-                  onFocus={() => setActiveField('start')}
+                  onFocus={() => setActiveField("start")}
                   placeholder="Starting point"
                   placeholderTextColor={colors.textSecondary}
                   style={styles.input}
@@ -896,14 +1128,18 @@ export function MapsScreen() {
                   <Pressable
                     onPress={() => {
                       setStartPoint(null);
-                      setStartQuery('');
-                      setActiveField('start');
+                      setStartQuery("");
+                      setActiveField("start");
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Clear starting point"
                     style={styles.inlineIconBtn}
                   >
-                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                    <MaterialIcons
+                      name="close"
+                      size={18}
+                      color={colors.textSecondary}
+                    />
                   </Pressable>
                 ) : null}
               </View>
@@ -911,14 +1147,16 @@ export function MapsScreen() {
               <View style={styles.inputDivider} />
 
               <View style={styles.inputRow}>
-                <View style={[styles.pointDot, { backgroundColor: colors.warn }]} />
+                <View
+                  style={[styles.pointDot, { backgroundColor: colors.warn }]}
+                />
                 <TextInput
                   value={destQuery}
                   onChangeText={(text) => {
                     setDestQuery(text);
-                    setActiveField('dest');
+                    setActiveField("dest");
                   }}
-                  onFocus={() => setActiveField('dest')}
+                  onFocus={() => setActiveField("dest")}
                   placeholder="Destination"
                   placeholderTextColor={colors.textSecondary}
                   style={styles.input}
@@ -932,7 +1170,11 @@ export function MapsScreen() {
                     accessibilityLabel="Clear destination"
                     style={styles.inlineIconBtn}
                   >
-                    <MaterialIcons name="close" size={18} color={colors.textSecondary} />
+                    <MaterialIcons
+                      name="close"
+                      size={18}
+                      color={colors.textSecondary}
+                    />
                   </Pressable>
                 ) : null}
               </View>
@@ -942,69 +1184,95 @@ export function MapsScreen() {
               onPress={handleSwapPoints}
               accessibilityRole="button"
               accessibilityLabel="Swap starting point and destination"
-              style={({ pressed }) => [styles.swapBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.swapBtn,
+                pressed && styles.pressed,
+              ]}
             >
-              <MaterialIcons name="swap-vert" size={22} color={colors.textPrimary} />
+              <MaterialIcons
+                name="swap-vert"
+                size={22}
+                color={colors.textPrimary}
+              />
             </Pressable>
           </View>
         )}
 
-        {routeData && routeSignalBanner ? (
+        {hasZeroLengthRoute ? (
+          <View style={styles.routeSummary}>
+            <Text style={[styles.routeSubtitle, { color: colors.warn }]}>
+              Choose a different destination.
+            </Text>
+          </View>
+        ) : visibleRoute && routeSignalBanner ? (
           <View style={styles.routeSummary}>
             <View style={styles.routeSummaryHeader}>
               <View style={styles.routeTitleCol}>
                 <Text style={styles.routeTitle}>
-                  {formatDuration(routeData.durationSeconds)} · {formatDistance(routeData.distanceMeters)}
-                  {routeData.isFallback ? ' (Direct)' : ''}
+                  {visibleRoute.isFallback
+                    ? `Walking route unavailable · ${formatDistance(visibleRoute.distanceMeters)} straight-line`
+                    : `${formatDuration(visibleRoute.durationSeconds)} · ${formatDistance(visibleRoute.distanceMeters)}`}
                 </Text>
                 <Text
                   style={[
                     styles.routeSubtitle,
-                    routeSignalBanner.tone === 'danger' && { color: colors.danger },
-                    routeSignalBanner.tone === 'warn' && { color: colors.warn },
-                    routeSignalBanner.tone === 'ok' && { color: colors.ok },
+                    routeSignalBanner.tone === "danger" && {
+                      color: colors.danger,
+                    },
+                    routeSignalBanner.tone === "warn" && { color: colors.warn },
+                    routeSignalBanner.tone === "ok" && { color: colors.ok },
                   ]}
                 >
                   {routeSignalBanner.title}
                 </Text>
               </View>
-              {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-              <Pressable
-                onPress={() => setAvoidDeadzones((v) => !v)}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  avoidDeadzones ? styles.avoidBtnActive : styles.avoidBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <MaterialIcons
-                  name="shield"
-                  size={16}
-                  color={avoidDeadzones ? colors.surface : colors.textPrimary}
-                />
-                <Text style={avoidDeadzones ? styles.avoidBtnActiveText : styles.avoidBtnText}>
-                  {avoidDeadzones ? 'Avoiding' : 'Avoid'}
-                </Text>
-              </Pressable>
+              {routing ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : null}
             </View>
 
-            {routeData.analysis?.breakdown ? (
-              <View style={styles.signalBarTrack}>
-                {(['good', 'fair', 'weak', 'no_signal', 'unknown']).map((key) => {
-                  const ratio = routeData.analysis.breakdown[key] ?? 0;
-                  if (ratio <= 0.01) return null;
-                  return (
-                    <View
-                      key={key}
-                      style={[
-                        styles.signalBarFill,
-                        { flex: ratio, backgroundColor: SIGNAL_META[key].color },
-                      ]}
-                    />
-                  );
-                })}
-              </View>
-            ) : null}
+            <View style={styles.signalBarTrack}>
+              {["covered", "gap", "unknown"].map((key) => {
+                const meters = visibleRoute.analysis.meters[key];
+                if (!meters) return null;
+                return (
+                  <View
+                    key={key}
+                    style={[
+                      styles.signalBarFill,
+                      {
+                        flex: meters,
+                        backgroundColor: COVERAGE_STATUS[key].color,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            <View accessibilityLiveRegion="polite">
+              {routeNetwork.lines.map((line) => (
+                <Text
+                  key={line}
+                  style={[
+                    styles.routeSubtitle,
+                    { color: NETWORK_TONE_COLORS[routeNetwork.tone] },
+                  ]}
+                >
+                  {line}
+                </Text>
+              ))}
+            </View>
+          </View>
+        ) : hasRouteEndpoints && routing ? (
+          <View
+            style={[styles.routeSummary, styles.routeSummaryHeader]}
+            accessibilityLiveRegion="polite"
+          >
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.routeSubtitle}>
+              Calculating walking route...
+            </Text>
           </View>
         ) : null}
       </Animated.View>
@@ -1019,17 +1287,17 @@ const styles = StyleSheet.create({
   },
   mapStage: {
     flex: 1,
-    position: 'relative',
+    position: "relative",
   },
   topLeftOverlay: {
-    position: 'absolute',
+    position: "absolute",
     top: 12,
     left: 12,
     right: 72,
     gap: 8,
   },
-  topSignalBar: {
-    backgroundColor: 'rgba(15, 21, 17, 0.90)',
+  legend: {
+    backgroundColor: "rgba(15, 21, 17, 0.90)",
     borderColor: colors.borderSubtle,
     borderWidth: 1,
     borderRadius: 14,
@@ -1037,40 +1305,60 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 6,
   },
-  gradientTrack: {
-    flexDirection: 'row',
-    height: 6,
+  legendRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 12,
+    rowGap: 4,
+  },
+  legendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  legendSwatch: {
+    width: 10,
+    height: 10,
     borderRadius: 3,
-    overflow: 'hidden',
   },
-  gradientStop: {
-    flex: 1,
-  },
-  gradientLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  gradientLabelText: {
+  legendText: {
     color: colors.textPrimary,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: "600",
+  },
+  readoutText: {
+    flexShrink: 1,
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  readoutDetail: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  legendNote: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    lineHeight: 14,
   },
   topRightPill: {
-    position: 'absolute',
+    position: "absolute",
     top: 12,
     right: 12,
     width: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(15, 21, 17, 0.92)',
+    backgroundColor: "rgba(15, 21, 17, 0.92)",
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   pillHalfTop: {
     width: 46,
     height: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   pillDivider: {
     height: StyleSheet.hairlineWidth,
@@ -1080,68 +1368,114 @@ const styles = StyleSheet.create({
   pillHalfBottom: {
     width: 46,
     height: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   pillHalfActive: {
     backgroundColor: colors.primary,
   },
+  pillText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  pillTextActive: {
+    color: colors.surface,
+    fontSize: 14,
+    fontWeight: "700",
+  },
   bottomLeftLocationBtn: {
-    position: 'absolute',
+    position: "absolute",
     left: 14,
     bottom: 34,
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: 'rgba(15, 21, 17, 0.92)',
+    backgroundColor: "rgba(15, 21, 17, 0.92)",
     borderWidth: 1,
     borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   locationBtnActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
+  demoBtn: {
+    position: "absolute",
+    left: 72,
+    bottom: 34,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(15, 21, 17, 0.92)",
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  demoCard: {
+    backgroundColor: "rgba(15, 21, 17, 0.94)",
+    borderWidth: 2,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  demoTag: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  demoStatus: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  demoOutage: {
+    color: OUTAGE_COLOR,
+    fontSize: 12,
+    fontWeight: "700",
+  },
   pickBanner: {
-    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    backgroundColor: "rgba(15, 21, 17, 0.94)",
     borderColor: colors.primary,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 10,
   },
   pickBannerText: {
     flex: 1,
     color: colors.textPrimary,
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   pickCancelBtn: {
     minHeight: 36,
     paddingHorizontal: 10,
-    justifyContent: 'center',
+    justifyContent: "center",
     backgroundColor: colors.containerHi,
     borderRadius: 8,
   },
   pickCancelText: {
     color: colors.primary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   noticeBanner: {
-    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    backgroundColor: "rgba(15, 21, 17, 0.94)",
     borderColor: colors.warn,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
   },
   noticeText: {
@@ -1164,30 +1498,30 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   bottomSheetSearching: {
-    position: 'absolute',
+    position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
     marginTop: 0,
     zIndex: 40,
     paddingTop: 0,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   dragHandleArea: {
     height: 28,
-    justifyContent: 'center',
+    justifyContent: "center",
   },
   sheetHandle: {
     width: 38,
     height: 4,
     borderRadius: 2,
     backgroundColor: colors.borderSubtle,
-    alignSelf: 'center',
+    alignSelf: "center",
     marginBottom: 2,
   },
   routeInputsCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: colors.container,
     borderRadius: 16,
     borderWidth: 1,
@@ -1200,8 +1534,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   inputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     minHeight: 44,
     gap: 10,
   },
@@ -1224,16 +1558,16 @@ const styles = StyleSheet.create({
   inlineIconBtn: {
     width: 36,
     height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   swapBtn: {
     width: 44,
     height: 44,
     borderRadius: 12,
     backgroundColor: colors.containerHi,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   suggestionsWrap: {
     backgroundColor: colors.container,
@@ -1241,11 +1575,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderSubtle,
     flexShrink: 1,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
   quickActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -1253,8 +1587,8 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.borderSubtle,
   },
   quickChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
     backgroundColor: colors.containerHi,
     paddingHorizontal: 12,
@@ -1264,18 +1598,18 @@ const styles = StyleSheet.create({
   quickChipText: {
     color: colors.primary,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: "600",
   },
   dismissSearchBtn: {
-    marginLeft: 'auto',
+    marginLeft: "auto",
     width: 36,
     height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
   },
   searchStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -1294,8 +1628,8 @@ const styles = StyleSheet.create({
     maxHeight: 240,
   },
   suggestionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
     paddingHorizontal: 12,
     paddingVertical: 9,
@@ -1309,7 +1643,7 @@ const styles = StyleSheet.create({
   suggestionTitle: {
     color: colors.textPrimary,
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: "500",
   },
   suggestionDetail: {
     color: colors.textSecondary,
@@ -1321,8 +1655,8 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   routeSummaryHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
   routeTitleCol: {
@@ -1332,45 +1666,17 @@ const styles = StyleSheet.create({
   routeTitle: {
     color: colors.textPrimary,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: "700",
   },
   routeSubtitle: {
     color: colors.textSecondary,
     fontSize: 13,
   },
-  avoidBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.containerHi,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnActive: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.primary,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnText: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  avoidBtnActiveText: {
-    color: colors.surface,
-    fontSize: 13,
-    fontWeight: '600',
-  },
   signalBarTrack: {
-    flexDirection: 'row',
+    flexDirection: "row",
     height: 6,
     borderRadius: 3,
-    overflow: 'hidden',
+    overflow: "hidden",
     backgroundColor: colors.containerHi,
     gap: 2,
   },
