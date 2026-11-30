@@ -55,8 +55,10 @@ function reasonText(member) {
 // Badge shown for the member: one of the StatusBadge variants.
 function badgeFor(member) {
   if (member.issues.some(issue => UNREACHABLE.includes(issue))) return { badgeVariant: 'no_signal', summaryGroup: 'danger' };
-  if (member.signal === 'none') return { badgeVariant: 'no_signal', summaryGroup: 'warn' };
-  if (member.signal === 'weak') return { badgeVariant: 'weak', summaryGroup: 'warn' };
+  if (member.issues.includes('low_battery')) return { badgeVariant: 'low_battery', summaryGroup: 'warn' };
+  const signalGroup = member.issues.includes('weak_signal') ? 'warn' : 'ok';
+  if (member.signal === 'none') return { badgeVariant: 'no_signal_warning', summaryGroup: signalGroup };
+  if (member.signal === 'weak') return { badgeVariant: 'weak', summaryGroup: signalGroup };
   if (member.signal === 'fair') return { badgeVariant: 'fair', summaryGroup: 'ok' };
   if (member.signal === 'good') return { badgeVariant: 'good', summaryGroup: 'ok' };
   // "unavailable": the phone has not reported a usable signal, so claim nothing about it.

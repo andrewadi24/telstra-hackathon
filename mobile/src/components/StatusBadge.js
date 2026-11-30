@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
-import { NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
+import { AlertTriangleIcon, NoSignalIcon, OffRouteIcon, SignalBarsIcon } from './Icons';
 
 const BADGE_CONFIG = {
   off_route: {
@@ -10,10 +10,22 @@ const BADGE_CONFIG = {
     renderIcon: (fg) => <OffRouteIcon size={13} color={fg} />,
   },
   no_signal: {
-    label: 'No Signal',
+    label: 'Unreachable',
     bg: colors.dangerBg,
     fg: colors.white,
     renderIcon: (fg) => <NoSignalIcon size={13} color={fg} />,
+  },
+  no_signal_warning: {
+    label: 'No signal',
+    bg: colors.warnBadgeBg,
+    fg: colors.warn,
+    renderIcon: (fg) => <NoSignalIcon size={13} color={fg} />,
+  },
+  low_battery: {
+    label: 'Low battery',
+    bg: colors.warnBadgeBg,
+    fg: colors.warn,
+    renderIcon: (fg) => <AlertTriangleIcon size={13} color={fg} />,
   },
   weak: {
     label: 'Weak',
