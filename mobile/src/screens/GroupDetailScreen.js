@@ -96,6 +96,7 @@ export function GroupDetailScreen({
   const [statusFilter, setStatusFilter] = useState(null);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const selectedMember = members.find(member => member.id === selectedMemberId);
+  const showMemberStatus = !groupId || state === 'in_progress';
 
   const counts = useMemo(() => {
     return members.reduce(
@@ -257,9 +258,9 @@ export function GroupDetailScreen({
                       badgeVariant={member.badgeVariant}
                       badgeLabel={member.badgeLabel}
                       stale={isStale}
-                      showBadge={!groupId || state === 'in_progress'}
+                      showBadge={showMemberStatus}
                       showDivider={index < visibleMembers.length - 1}
-                      onBadgePress={() => setSelectedMemberId(member.id)}
+                      onPress={showMemberStatus ? () => setSelectedMemberId(member.id) : undefined}
                     />
                   );
                 })}

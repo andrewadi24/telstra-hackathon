@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../theme/colors';
 import { AvatarWithStatus } from './AvatarWithStatus';
 import { AlertTriangleIcon } from './Icons';
-import { StatusBadge } from './StatusBadge';
+import { getStatusBadgeLabel, StatusBadge } from './StatusBadge';
 
 export function MemberListItem({
   name,
@@ -15,7 +15,6 @@ export function MemberListItem({
   showBadge = true,
   showDivider = false,
   onPress,
-  onBadgePress,
 }) {
   const rowContent = (
     <View style={styles.row}>
@@ -40,7 +39,7 @@ export function MemberListItem({
         <StatusBadge
           variant={badgeVariant}
           label={badgeLabel}
-          onPress={onBadgePress}
+          accessible={!onPress}
         />
       ) : null}
     </View>
@@ -52,7 +51,14 @@ export function MemberListItem({
         <Pressable
           onPress={onPress}
           accessibilityRole="button"
-          accessibilityLabel={[name, subtitle, stale && 'stale check-in', recoveryNotice].filter(Boolean).join(', ')}
+          accessibilityLabel={[
+            name,
+            subtitle,
+            stale && 'stale check-in',
+            recoveryNotice,
+            showBadge && getStatusBadgeLabel(badgeVariant, badgeLabel),
+          ].filter(Boolean).join(', ')}
+          accessibilityHint="Opens member details"
           style={({ pressed }) => [pressed && styles.pressed]}
         >
           {rowContent}

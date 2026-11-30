@@ -62,9 +62,13 @@ BADGE_CONFIG.unavailable = {
   ),
 };
 
-export function StatusBadge({ variant = 'good', label, onPress, style }) {
+export function getStatusBadgeLabel(variant, label) {
+  return label ?? BADGE_CONFIG[variant]?.label ?? BADGE_CONFIG.good.label;
+}
+
+export function StatusBadge({ variant = 'good', label, onPress, style, accessible = true }) {
   const config = BADGE_CONFIG[variant] ?? BADGE_CONFIG.good;
-  const displayLabel = label ?? config.label;
+  const displayLabel = getStatusBadgeLabel(variant, label);
 
   const content = (
     <>
@@ -97,7 +101,9 @@ export function StatusBadge({ variant = 'good', label, onPress, style }) {
   return (
     <View
       style={[styles.badge, { backgroundColor: config.bg }, style]}
-      accessible
+      accessible={accessible}
+      accessibilityElementsHidden={!accessible}
+      importantForAccessibility={accessible ? 'auto' : 'no-hide-descendants'}
       accessibilityLabel={displayLabel}
     >
       {content}
