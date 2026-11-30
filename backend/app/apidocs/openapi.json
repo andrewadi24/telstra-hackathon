@@ -1857,9 +1857,10 @@
                 "nullable": true,
                 "enum": [
                   "telephony",
-                  "phone"
+                  "phone",
+                  "wifi"
                 ],
-                "description": "Where `signal` came from: the radio reading, or the phone's own network state."
+                "description": "Where the signal tier came from. An active Wi-Fi connection can report an unavailable tier if its strength could not be read."
               }
             }
           }
@@ -1955,7 +1956,20 @@
               "unavailable"
             ],
             "example": "good",
-            "description": "What the phone worked out from its network connection (`none` is shown as \"No Signal\"). Used as the member's signal only when `telephony` gives no usable reading. Leave it out when there is no reading."
+            "description": "Fallback signal tier from the phone. Used when Wi-Fi is absent and `telephony` gives no usable reading."
+          },
+          "wifi": {
+            "type": "object",
+            "description": "Send only when Wi-Fi is the active connection. Overrides the cellular signal tier. Strength below 30 is weak, below 65 is fair, and otherwise good.",
+            "properties": {
+              "strength": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Wi-Fi strength percent, or null if the phone could not read it."
+              }
+            }
           },
           "location": {
             "type": "object",
@@ -1983,7 +1997,7 @@
           "telephony": {
             "type": "object",
             "nullable": true,
-            "description": "The phone's raw radio reading (Android). When `serviceState` is `in_service` and `rsrp` is present, the member's signal tier is scored from it: `score = 100 * (0.75 * power + 0.25 * quality)`, where `power` runs from 0 at -130 dBm RSRP to 1 at -80 dBm and `quality` from 0 at -20 dB RSRQ to 1 at -10 dB (both clamped). A missing `rsrq` counts as -12 dB. A score of 70 or more is `good`, 55 or more `fair`, 35 or more `weak`, otherwise `none`. `out_of_service`, `power_off` and `emergency_only` are `none`. Any other state, or no `rsrp`, falls back to `signal`, and then to `unavailable`. A malformed object is stored as null and does not refuse the check-in. Unknown keys are dropped. Older builds may send `unknown` as the state, which is stored as `unavailable`.",
+            "description": "The phone's raw cellular radio reading (Android). With no active Wi-Fi, when `serviceState` is `in_service` and `rsrp` is present, the member's signal tier is scored from it: `score = 100 * (0.75 * power + 0.25 * quality)`, where `power` runs from 0 at -130 dBm RSRP to 1 at -80 dBm and `quality` from 0 at -20 dB RSRQ to 1 at -10 dB (both clamped). A missing `rsrq` counts as -12 dB. A score of 70 or more is `good`, 55 or more `fair`, 35 or more `weak`, otherwise `none`. `out_of_service`, `power_off` and `emergency_only` are `none`. Any other state, or no `rsrp`, falls back to `signal`, and then to `unavailable`. A malformed object is stored as null and does not refuse the check-in. Unknown keys are dropped. Older builds may send `unknown` as the state, which is stored as `unavailable`.",
             "properties": {
               "serviceState": {
                 "type": "string",

@@ -35,13 +35,20 @@ function radioText(telephony) {
 
 function reasonText(member) {
   const parts = [];
+  const onWifi = member.telemetry?.signalSource === 'wifi';
   for (const issue of member.issues) {
     if (ISSUE_TEXT[issue]) parts.push(ISSUE_TEXT[issue]);
     else if (issue === 'low_battery') parts.push(`Battery is ${member.battery}%.`);
-    else if (issue === 'weak_signal') parts.push(member.signal === 'none' ? 'No Signal.' : 'Weak signal.');
+    else if (issue === 'weak_signal' && !onWifi) {
+      parts.push(member.signal === 'none' ? 'No Signal.' : 'Weak signal.');
+    }
   }
-  const radio = radioText(member.telemetry?.telephony);
-  if (radio) parts.push(radio);
+  if (onWifi) {
+    parts.push(member.signal === 'unavailable' ? 'Wi-Fi signal strength is unavailable.' : `Wi-Fi signal is ${member.signal}.`);
+  } else {
+    const radio = radioText(member.telemetry?.telephony);
+    if (radio) parts.push(radio);
+  }
   return parts.join(' ');
 }
 
