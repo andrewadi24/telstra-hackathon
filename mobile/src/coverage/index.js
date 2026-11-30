@@ -2,9 +2,14 @@
 // scripts/coverage/build.sh: do not edit them by hand.
 import area from './data/area.json';
 import gaps from './data/gaps.json';
+import suburbData from './data/suburbs.json';
 import { createCoverage } from './lookup';
+import { createSuburbs } from './suburbs';
 
 export const COVERAGE_AREA = area;
+
+// Telstra's reports of outages and planned work. Not part of the modelled coverage.
+export const OUTAGE_COLOR = '#FF8A1F';
 
 // What the map draws: only the dead zones and the edge of the data. It never changes while the
 // app runs.
@@ -24,3 +29,8 @@ const coverage = createCoverage({ bbox: area.bbox, gaps });
 
 export const coverageAt = coverage.at;
 export const analyzeRouteCoverage = coverage.alongRoute;
+
+const suburbs = createSuburbs(suburbData.suburbs);
+
+export const suburbAt = suburbs.at;
+export const suburbsAlongRoute = suburbs.alongRoute;

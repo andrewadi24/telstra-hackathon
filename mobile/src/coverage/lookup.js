@@ -77,15 +77,19 @@ function inRing(ring, x, y, includeBoundary) {
   return inside;
 }
 
-function prepare(featureCollection) {
-  return featureCollection.features[0].geometry.coordinates.map((rings) => rings.map(prepareRing));
-}
+const prepare = (multiPolygon) => multiPolygon.map((rings) => rings.map(prepareRing));
 
 function inMultiPolygon(polygons, x, y) {
   // A hole's interior is covered. Its boundary still belongs to the gap polygon.
   return polygons.some(
     ([outer, ...holes]) => inRing(outer, x, y, true) && !holes.some((hole) => inRing(hole, x, y, false))
   );
+}
+
+// A test for whether a point is inside the coordinates of a GeoJSON MultiPolygon.
+export function areaTest(multiPolygon) {
+  const polygons = prepare(multiPolygon);
+  return ({ latitude, longitude }) => inMultiPolygon(polygons, longitude, latitude);
 }
 
 function addCut(cuts, fraction) {
@@ -117,7 +121,7 @@ function addRingCuts(cuts, line, ring) {
   }
 }
 
-function interpolate(a, b, t) {
+export function interpolate(a, b, t) {
   return {
     latitude: a.latitude + (b.latitude - a.latitude) * t,
     longitude: a.longitude + (b.longitude - a.longitude) * t,
@@ -146,7 +150,7 @@ export function pointAlong(route, meters) {
  */
 export function createCoverage({ bbox, gaps }) {
   const [minLon, minLat, maxLon, maxLat] = bbox;
-  const gapPolygons = prepare(gaps);
+  const gapPolygons = prepare(gaps.features[0].geometry.coordinates);
   const outline = prepareRing([[minLon, minLat], [maxLon, minLat], [maxLon, maxLat], [minLon, maxLat], [minLon, minLat]]);
   const boundaries = [outline, ...gapPolygons.flat()];
 

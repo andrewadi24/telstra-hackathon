@@ -27,3 +27,4 @@ CLAUDE.md
 # Raw ACCC downloads (large) and the coverage preprocessing virtualenv
 data/raw/
 scripts/coverage/.venv/
+scripts/coverage/__pycache__/

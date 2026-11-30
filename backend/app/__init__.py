@@ -23,6 +23,7 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     from .db import Database, system_clock
     from .docs import docs
     from .groups import groups
+    from .network_availability import network_availability
     from .push import push
     from .routes import api
     from .telstra import telstra
@@ -30,7 +31,7 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     app.config.setdefault("CLOCK", system_clock)
     app.extensions["db"] = Database(app.config.get("DATABASE") or f"{app.instance_path}/trip.sqlite3")
 
-    for blueprint in (api, auth, push, groups, telstra, docs):
+    for blueprint in (api, auth, push, groups, telstra, network_availability, docs):
         app.register_blueprint(blueprint, url_prefix="/api")
 
     if not app.testing:

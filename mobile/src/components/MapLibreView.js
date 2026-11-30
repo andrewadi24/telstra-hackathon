@@ -108,6 +108,7 @@ function buildMapHtml(initialCenter, initialState) {
       var userMarker = null;
       var hikerMarker = null;
       var coverage = null; // sent once from React Native, kept for style changes
+      var outages = { type: 'FeatureCollection', features: [] }; // areas reported affected now
 
       var map = new maplibregl.Map({
         container: 'map',
@@ -211,7 +212,8 @@ function buildMapHtml(initialCenter, initialState) {
                   geometry: { type: 'LineString', coordinates: areaRing } }
         });
 
-        var below = firstLabelLayerId();
+        // Outage shading stays on top, even when the coverage arrives after it.
+        var below = map.getLayer('outage-fill') ? 'outage-fill' : firstLabelLayerId();
         [
           { id: 'coverage-outside-fill', type: 'fill', source: 'coverage-outside',
             paint: { 'fill-color': '#5B655E', 'fill-opacity': 0.35 } },
@@ -231,6 +233,21 @@ function buildMapHtml(initialCenter, initialState) {
           .forEach(function (id) {
             map.setLayoutProperty(id, 'visibility', state.showCoverage ? 'visible' : 'none');
           });
+      }
+
+      function showOutages() {
+        var source = map.getSource('outages');
+        if (source) {
+          source.setData(outages);
+          return;
+        }
+        var below = firstLabelLayerId();
+        map.addSource('outages', { type: 'geojson', data: outages });
+        map.addLayer({ id: 'outage-fill', type: 'fill', source: 'outages',
+                       paint: { 'fill-color': '#FF8A1F', 'fill-opacity': 0.3 } }, below);
+        map.addLayer({ id: 'outage-edge', type: 'line', source: 'outages',
+                       layout: { 'line-join': 'round' },
+                       paint: { 'line-color': '#E8590C', 'line-width': 2 } }, below);
       }
 
       function addRouteLayers(data, attributed) {
@@ -274,6 +291,7 @@ function buildMapHtml(initialCenter, initialState) {
         if (!state || !styleReady) return;
         addCoverageLayers();
         applyCoverageVisibility(state);
+        if (!map.getSource('outages')) showOutages();
 
         var attributed = Boolean(state.routeAttributed);
         var routeKey = JSON.stringify([state.routeSegments || [], attributed]);
@@ -433,6 +451,15 @@ function buildMapHtml(initialCenter, initialState) {
         }
       };
 
+      window.__setOutages = function (data) {
+        try {
+          outages = data;
+          if (styleReady) showOutages();
+        } catch (err) {
+          post({ type: 'mapError', message: 'Outage layer error: ' + (err && err.message) });
+        }
+      };
+
       window.__updateMapState = function (state) {
         if (!state) return;
         try {
@@ -461,6 +488,7 @@ export function MapLibreView({
   mapStyle = 'positron',
   coverage = null,
   showCoverage = true,
+  outageAreas = null,
   routeSegments = [],
   routeAttributed = false,
   startPoint = null,
@@ -531,6 +559,14 @@ export function MapLibreView({
       `window.__setCoverage(${JSON.stringify(coverage)}); true;`
     );
   }, [ready, coverage]);
+
+  // Suburb outlines are large too, so they are only sent when they change.
+  useEffect(() => {
+    if (!ready || !outageAreas || !webViewRef.current) return;
+    webViewRef.current.injectJavaScript(
+      `window.__setOutages(${JSON.stringify(outageAreas)}); true;`
+    );
+  }, [ready, outageAreas]);
 
   function handleMessage(event) {
     try {

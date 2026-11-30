@@ -46,8 +46,29 @@ Tap the map to read the status of a spot. A planned route turns red where no cov
 predicted. **Demo walk** replays a simulated hiker walking into a dead zone and back. It is for
 demonstrations: it does not change the phone's location, check in or tell the group anything.
 
-The layers are bundled in the app (`mobile/src/coverage/data/`), so status lookups need no network,
-but the background map still does. To change the area or update the data, see
+#### Outages and planned work
+
+The map also shows what Telstra's IoT Network Availability API reports for a suburb: an outage or
+planned maintenance now, work in the next 24 hours, later work, or nothing reported. It checks the
+suburb of the tapped spot (or your own) and the suburbs a planned route crosses, at most 12 of them.
+It does not scan the whole map.
+
+| On the map | Meaning |
+|---|---|
+| Orange shading | An outage or maintenance affecting 4G now, in a checked suburb |
+
+- "No reported outages" says nothing about signal: a suburb can be clear and still be a dead zone.
+- A check that fails shows "Couldn't check", never "no outages".
+- 5G-only events are mentioned but not shaded, because the coverage layer is 4G.
+- **Demo walk** shows made-up maintenance in the suburb where it starts, labelled SIMULATED.
+- It only informs the map. It does not change anyone's status or alerts.
+
+The app asks the backend, which holds the Telstra credentials: set `TELSTRA_CLIENT_ID` and
+`TELSTRA_CLIENT_SECRET` in `backend/.env` (see `.env.example`) and restart it. The client needs the
+scope `iot-naap-network-availability:read`. Without them the map says it couldn't check.
+
+The layers and suburb boundaries are bundled in the app (`mobile/src/coverage/data/`), so coverage
+lookups need no network, but the outage check and the background map do. To change the area or update the data, see
 [data/README.md](data/README.md) and rebuild the app. The demo walk
 (`mobile/src/coverage/demoWalk.js`) is a fixed path, so a new area needs a new path.
 

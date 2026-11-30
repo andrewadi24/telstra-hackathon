@@ -23,9 +23,14 @@ import {
   COVERAGE_LAYERS,
   COVERAGE_STATUS,
   coverageAt,
+  OUTAGE_COLOR,
+  suburbAt,
+  suburbsAlongRoute,
 } from '../coverage';
+import { MAX_ROUTE_SUBURBS, summarizeRoute } from '../coverage/availability';
 import { DEMO_WALK_BOUNDS } from '../coverage/demoWalk';
-import { useDemoWalk } from '../coverage/useDemoWalk';
+import { DEMO_OUTAGE_SUBURB, useDemoWalk } from '../coverage/useDemoWalk';
+import { useNetworkAvailability } from '../coverage/useNetworkAvailability';
 import {
   DEFAULT_CENTER,
   fetchWalkingRoute,
@@ -38,11 +43,48 @@ import { colors } from '../theme/colors';
 
 const ROUTE_REQUEST_INTERVAL_MS = 1000;
 
+const NETWORK_LEVEL_COLORS = {
+  outage: OUTAGE_COLOR,
+  maintenance: OUTAGE_COLOR,
+  soon: colors.warn,
+  minor: colors.textSecondary,
+  later: colors.textSecondary,
+  clear: colors.textPrimary,
+};
+const NETWORK_TONE_COLORS = { alert: OUTAGE_COLOR, warn: colors.warn, plain: colors.textSecondary };
+
 function LegendItem({ color, label }) {
   return (
     <View style={styles.legendItem}>
       <View style={[styles.legendSwatch, { backgroundColor: color }]} />
       <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
+}
+
+// What Telstra reports for the suburb in the readout.
+function SuburbNetwork({ result }) {
+  if (!result) {
+    return <Text style={styles.readoutDetail}>Network status not checked: no suburb data here</Text>;
+  }
+  const { suburb, status, summary, message } = result;
+  let label = 'Checking network status...';
+  let detail = null;
+  let color = colors.textSecondary;
+  if (status === 'error') {
+    label = "Couldn't check network status";
+    detail = message;
+    color = colors.warn;
+  } else if (status === 'ok') {
+    ({ label, detail } = summary);
+    color = NETWORK_LEVEL_COLORS[summary.level];
+  }
+  return (
+    <View accessibilityLiveRegion="polite">
+      <Text style={styles.readoutText}>
+        {suburb.name} {suburb.postcode}: <Text style={{ color }}>{label}</Text>
+      </Text>
+      {detail ? <Text style={styles.readoutDetail}>{detail}</Text> : null}
     </View>
   );
 }
@@ -339,7 +381,8 @@ export function MapsScreen() {
       if (cancelled || !fetched) return;
 
       const analysis = analyzeRouteCoverage(fetched.coordinates);
-      setRouteData({ ...fetched, analysis, endpointKey });
+      const crossed = suburbsAlongRoute(fetched.coordinates);
+      setRouteData({ ...fetched, analysis, crossed, endpointKey });
       setRouting(false);
 
       setFollowSelf(false);
@@ -442,7 +485,7 @@ export function MapsScreen() {
     setTappedSpot(null);
     requestCamera({
       bounds: DEMO_WALK_BOUNDS,
-      padding: { top: 200, bottom: 100, left: 48, right: 72 },
+      padding: { top: 220, bottom: 100, left: 48, right: 72 },
     });
     demo.start();
   }
@@ -518,6 +561,50 @@ export function MapsScreen() {
   // A tapped spot takes priority over the phone's own position.
   const readoutSpot = tappedSpot ?? userLocation;
   const readout = readoutSpot ? COVERAGE_STATUS[coverageAt(readoutSpot)] : null;
+  const spotSuburb = useMemo(
+    () => (readoutSpot ? suburbAt(readoutSpot) : null),
+    [readoutSpot]
+  );
+
+  // Telstra is only asked about what is being looked at: the readout's suburb and the route's.
+  const routeSuburbs = visibleRoute?.crossed.suburbs.slice(0, MAX_ROUTE_SUBURBS) ?? [];
+  const wantsSpot =
+    showCoverage && spotSuburb && !routeSuburbs.some((suburb) => suburb.key === spotSuburb.key);
+  const network = useNetworkAvailability(
+    showDemo ? [] : [...(wantsSpot ? [spotSuburb] : []), ...routeSuburbs]
+  );
+  const networkFor = (suburb) => network.find((result) => result.suburb.key === suburb?.key);
+  const routeNetwork = visibleRoute
+    ? summarizeRoute({
+        results: routeSuburbs.map(networkFor),
+        total: visibleRoute.crossed.suburbs.length,
+        outside: visibleRoute.crossed.outside,
+      })
+    : null;
+
+  // The map is only sent new shading when it changes.
+  const shadedKey = showDemo
+    ? 'demo'
+    : network
+        .filter((result) => result.summary?.areas.length)
+        .map((result) => `${result.suburb.key}@${result.at}`)
+        .join(';');
+  const outageAreas = useMemo(() => {
+    let areas = [];
+    if (showCoverage) {
+      areas = showDemo
+        ? [DEMO_OUTAGE_SUBURB.polygons]
+        : network.flatMap((result) => result.summary?.areas ?? []);
+    }
+    return {
+      type: 'FeatureCollection',
+      features: areas.map((coordinates) => ({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'MultiPolygon', coordinates },
+      })),
+    };
+  }, [showCoverage, shadedKey]);
 
   return (
     <View
@@ -532,6 +619,7 @@ export function MapsScreen() {
           mapStyle={mapStyle}
           coverage={COVERAGE_LAYERS}
           showCoverage={showCoverage}
+          outageAreas={outageAreas}
           routeSegments={showDemo ? demo.segments : visibleRoute?.analysis.segments ?? []}
           routeAttributed={showDemo || Boolean(visibleRoute && !visibleRoute.isFallback)}
           startPoint={startPoint}
@@ -549,6 +637,7 @@ export function MapsScreen() {
               <View style={styles.legendRow}>
                 <LegendItem color={COVERAGE_STATUS.gap.color} label="Dead zone (no predicted 4G)" />
                 <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
+                <LegendItem color={OUTAGE_COLOR} label="4G outage or maintenance now" />
               </View>
               {readout && !showDemo ? (
                 <View style={styles.legendRow}>
@@ -568,9 +657,11 @@ export function MapsScreen() {
                   ) : null}
                 </View>
               ) : null}
+              {readout && !showDemo ? <SuburbNetwork result={networkFor(spotSuburb)} /> : null}
               <Text style={styles.legendNote}>
                 Modelled Telstra outdoor coverage, {COVERAGE_AREA.referenceDate}. Not measured.
-                Source: ACCC, CC BY 2.5 AU.
+                Source: ACCC, CC BY 2.5 AU. Outages: reported by Telstra, checked only for this
+                spot and your route. Suburbs: ABS, CC BY 4.0.
               </Text>
             </View>
           ) : null}
@@ -586,6 +677,10 @@ export function MapsScreen() {
                 {demo.hiker.status === 'gap'
                   ? 'Hiker is in a predicted dead zone'
                   : `Hiker: ${COVERAGE_STATUS[demo.hiker.status].label}`}
+              </Text>
+              <Text style={styles.demoOutage}>
+                SIMULATED planned maintenance
+                {demo.hiker.inOutage ? ': hiker is in the area' : ` in ${DEMO_OUTAGE_SUBURB.name}`}
               </Text>
             </View>
           ) : null}
@@ -1013,6 +1108,17 @@ export function MapsScreen() {
                 );
               })}
             </View>
+
+            <View accessibilityLiveRegion="polite">
+              {routeNetwork.lines.map((line) => (
+                <Text
+                  key={line}
+                  style={[styles.routeSubtitle, { color: NETWORK_TONE_COLORS[routeNetwork.tone] }]}
+                >
+                  {line}
+                </Text>
+              ))}
+            </View>
           </View>
         ) : hasRouteEndpoints && routing ? (
           <View style={[styles.routeSummary, styles.routeSummaryHeader]} accessibilityLiveRegion="polite">
@@ -1077,6 +1183,11 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     fontSize: 13,
     fontWeight: '600',
+  },
+  readoutDetail: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
   },
   legendNote: {
     color: colors.textSecondary,
@@ -1170,6 +1281,11 @@ const styles = StyleSheet.create({
   },
   demoStatus: {
     fontSize: 14,
+    fontWeight: '700',
+  },
+  demoOutage: {
+    color: OUTAGE_COLOR,
+    fontSize: 12,
     fontWeight: '700',
   },
   pickBanner: {

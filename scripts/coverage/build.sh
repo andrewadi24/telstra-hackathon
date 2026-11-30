@@ -25,4 +25,6 @@ fi
   --only-binary=:all: -r "$HERE/requirements.txt"
 "$VENV/bin/python" "$HERE/build_coverage.py"
 echo
+"$VENV/bin/python" "$HERE/build_suburbs.py"
+echo
 "$VENV/bin/python" "$HERE/verify_coverage.py"

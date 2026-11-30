@@ -26,6 +26,24 @@ Site properties: `rfnsa_id` (not guaranteed unique), `4g_mhz` and `5g_mhz` (list
 The build also writes compact copies to `mobile/src/coverage/data/`, which the app imports. Do not
 edit them by hand.
 
+## Suburbs
+
+`mobile/src/coverage/data/suburbs.json` holds the name, state, postcode and outline of every suburb
+in the area. The app uses it to ask Telstra about outages, which it does by suburb. It comes from the
+Australian Bureau of Statistics (ASGS Edition 3, 2021), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+- `build_suburbs.py` downloads the suburb (SAL) and postal area (POA) boundaries into `data/raw/` the
+  first time. Delete those two files to download them again.
+- ABS postal areas only **approximate** Australia Post postcodes. A suburb that spans several is
+  split, one entry per postcode. A postal area covering under 5% of a suburb is ignored.
+
+To rebuild only this file (no ACCC downloads needed, but the virtual environment is):
+
+```bash
+scripts/coverage/.venv/bin/python -B scripts/coverage/build_suburbs.py
+```
+
 ## Reading the layers
 
 - Point inside the polygon (and not in one of its holes): predicted covered.
@@ -78,3 +96,9 @@ Show this wherever the data is displayed:
 > release, Telstra data as at 31 January 2026,
 > [CC BY 2.5 AU](https://creativecommons.org/licenses/by/2.5/au/). Clipped, merged and simplified.
 > Coverage is modelled.
+
+And wherever suburb boundaries are used:
+
+> Suburb boundaries: Australian Bureau of Statistics, ASGS Edition 3 (2021),
+> [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Clipped and simplified; postcodes are
+> ABS postal areas.

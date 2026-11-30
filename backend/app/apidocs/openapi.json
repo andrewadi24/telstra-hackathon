@@ -1562,6 +1562,234 @@
         }
       }
     },
+    "/network-availability": {
+      "get": {
+        "tags": [
+          "Telstra"
+        ],
+        "summary": "Outages and planned work in a suburb",
+        "operationId": "suburbNetworkAvailability",
+        "description": "Asks Telstra's IoT Network Availability API about one suburb. Answers are kept for 5 minutes. Requires the server to set TELSTRA_CLIENT_ID and TELSTRA_CLIENT_SECRET. It does not change any member's status or alerts. `app/network_availability.py` → `suburb_availability`.",
+        "parameters": [
+          {
+            "name": "suburb",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 80,
+              "example": "Darley"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "QLD",
+                "NSW",
+                "ACT",
+                "VIC",
+                "TAS",
+                "SA",
+                "WA",
+                "NT",
+                "NAT",
+                "INT",
+                "OT"
+              ],
+              "example": "VIC"
+            }
+          },
+          {
+            "name": "postcode",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{4}$",
+              "example": "3340"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The suburb's events. Empty lists mean Telstra reported none, not that there is signal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "suburb": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "postcode": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "When Telstra answered, Unix milliseconds."
+                    },
+                    "current": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "startsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds."
+                          },
+                          "endsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds. Null if ongoing or not given."
+                          },
+                          "planned": {
+                            "type": "boolean",
+                            "description": "True only if Telstra says the event is planned."
+                          },
+                          "technology": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "4G"
+                          },
+                          "cause": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "Planned Maintenance"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "area": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {},
+                            "description": "The affected area as GeoJSON MultiPolygon coordinates ([longitude, latitude]). Null if Telstra sent none or it could not be read."
+                          }
+                        }
+                      }
+                    },
+                    "upcoming": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "startsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds."
+                          },
+                          "endsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds. Null if ongoing or not given."
+                          },
+                          "planned": {
+                            "type": "boolean",
+                            "description": "True only if Telstra says the event is planned."
+                          },
+                          "technology": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "4G"
+                          },
+                          "cause": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "Planned Maintenance"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "area": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {},
+                            "description": "The affected area as GeoJSON MultiPolygon coordinates ([longitude, latitude]). Null if Telstra sent none or it could not be read."
+                          }
+                        }
+                      },
+                      "description": "Telstra's near_future: the next 24 hours."
+                    },
+                    "scheduled": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "startsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds."
+                          },
+                          "endsAt": {
+                            "type": "integer",
+                            "format": "int64",
+                            "nullable": true,
+                            "description": "Unix milliseconds. Null if ongoing or not given."
+                          },
+                          "planned": {
+                            "type": "boolean",
+                            "description": "True only if Telstra says the event is planned."
+                          },
+                          "technology": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "4G"
+                          },
+                          "cause": {
+                            "type": "string",
+                            "nullable": true,
+                            "example": "Planned Maintenance"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "area": {
+                            "type": "array",
+                            "nullable": true,
+                            "items": {},
+                            "description": "The affected area as GeoJSON MultiPolygon coordinates ([longitude, latitude]). Null if Telstra sent none or it could not be read."
+                          }
+                        }
+                      },
+                      "description": "Telstra's far_future: later."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or malformed suburb, state or postcode"
+          },
+          "401": {
+            "description": "Not logged in"
+          },
+          "502": {
+            "description": "Telstra unreachable, refused the request or returned bad data"
+          },
+          "503": {
+            "description": "Not configured, busy, or Telstra is limiting requests"
+          }
+        }
+      }
+    },
     "/location/{phoneNumber}": {
       "get": {
         "security": [],

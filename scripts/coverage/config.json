@@ -25,6 +25,18 @@
   },
   "gaps": { "output": "coverage_4g_gaps.geojson" },
   "app_output_dir": "mobile/src/coverage/data",
+  "suburbs": {
+    "attribution": "Suburb boundaries: Australian Bureau of Statistics, ASGS Edition 3 (2021), CC BY 4.0. Clipped and simplified; postcodes are ABS postal areas.",
+    "sal": {
+      "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/SAL/MapServer/0",
+      "file": "abs-suburbs-2021.geojson"
+    },
+    "poa": {
+      "url": "https://geo.abs.gov.au/arcgis/rest/services/ASGS2021/POA/MapServer/0",
+      "file": "abs-postal-areas-2021.geojson"
+    },
+    "output": "suburbs.json"
+  },
   "sites": {
     "resource_name": "Mobile sites - Telstra - 2026",
     "file": "mobile-sites-telstra-2026.csv",
