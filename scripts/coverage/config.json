@@ -1,0 +1,33 @@
+{
+  "area_name": "Melbourne to Lerderderg Gorge",
+  "bbox": [144.28, -37.95, 145.2, -37.44],
+  "simplify_tolerance_deg": 0.0003,
+  "coordinate_decimals": 5,
+  "max_layer_bytes": 2000000,
+  "reference_date": "2026-01-31",
+  "source_url": "https://data.gov.au/data/dataset/4b472a18-d0fa-409c-994a-ab17162bcb90",
+  "licence": "Creative Commons Attribution 2.5 Australia (CC BY 2.5 AU)",
+  "licence_url": "https://creativecommons.org/licenses/by/2.5/au/",
+  "attribution": "Source: Australian Competition and Consumer Commission (ACCC), Mobile Infrastructure Report data release, Telstra data as at 31 January 2026, CC BY 2.5 AU. Clipped, merged and simplified.",
+  "coverage": {
+    "4g": {
+      "resource_name": "Coverage map - Telstra - 4G - Outdoor - 2026",
+      "file": "coverage-map-telstra-4g-outdoor-2026.kml",
+      "kml_folder": "Telstra_4G_2026_Out",
+      "output": "coverage_4g_outdoor.geojson"
+    },
+    "5g": {
+      "resource_name": "Coverage map - Telstra - 5G - Outdoor - 2026",
+      "file": "coverage-map-telstra-5g-outdoor-2026.kml",
+      "kml_folder": "Telstra_5G_2026_Out",
+      "output": "coverage_5g_outdoor.geojson"
+    }
+  },
+  "gaps": { "output": "coverage_4g_gaps.geojson" },
+  "app_output_dir": "mobile/src/coverage/data",
+  "sites": {
+    "resource_name": "Mobile sites - Telstra - 2026",
+    "file": "mobile-sites-telstra-2026.csv",
+    "output": "sites_telstra.geojson"
+  }
+}

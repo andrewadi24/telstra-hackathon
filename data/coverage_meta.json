@@ -1,0 +1,170 @@
+{
+  "label": "Modelled outdoor coverage (predicted by Telstra, not measured)",
+  "generated_at": "2026-11-28T06:42:43+00:00",
+  "area_name": "Melbourne to Lerderderg Gorge",
+  "bbox": [
+    144.28,
+    -37.95,
+    145.2,
+    -37.44
+  ],
+  "coordinate_order": "[longitude, latitude], WGS84",
+  "reference_date": "2026-01-31",
+  "source_url": "https://data.gov.au/data/dataset/4b472a18-d0fa-409c-994a-ab17162bcb90",
+  "licence": "Creative Commons Attribution 2.5 Australia (CC BY 2.5 AU)",
+  "licence_url": "https://creativecommons.org/licenses/by/2.5/au/",
+  "attribution": "Source: Australian Competition and Consumer Commission (ACCC), Mobile Infrastructure Report data release, Telstra data as at 31 January 2026, CC BY 2.5 AU. Clipped, merged and simplified.",
+  "simplify_tolerance_deg": 0.0003,
+  "coordinate_decimals": 5,
+  "resources": {
+    "4g": {
+      "resource_name": "Coverage map - Telstra - 4G - Outdoor - 2026",
+      "file": "coverage-map-telstra-4g-outdoor-2026.kml",
+      "bytes": 294043721,
+      "sha256": "18a28b3b7512e4b958afc554101aaa82be1bbe6cabc8b556d846673612dfb306"
+    },
+    "5g": {
+      "resource_name": "Coverage map - Telstra - 5G - Outdoor - 2026",
+      "file": "coverage-map-telstra-5g-outdoor-2026.kml",
+      "bytes": 584051950,
+      "sha256": "35cfb27c577d16097901e1e730deb2c31064cf155554db13d95d4254660f862a"
+    },
+    "sites": {
+      "resource_name": "Mobile sites - Telstra - 2026",
+      "file": "mobile-sites-telstra-2026.csv",
+      "bytes": 769717,
+      "sha256": "79cc41e0eb2130bf2b8dd55058cb62ee8c2719dda688e3fd0d6c9dbb9ff718c5"
+    }
+  },
+  "outputs": {
+    "sites_telstra.geojson": {
+      "bytes": 223712,
+      "features": 1238
+    },
+    "coverage_4g_outdoor.geojson": {
+      "bytes": 60640,
+      "features": 1,
+      "polygons": 6
+    },
+    "coverage_5g_outdoor.geojson": {
+      "bytes": 485794,
+      "features": 1,
+      "polygons": 277
+    },
+    "coverage_4g_gaps.geojson": {
+      "bytes": 61329,
+      "features": 1,
+      "polygons": 280
+    }
+  },
+  "sites": {
+    "source_rows": 12175,
+    "kept": 1238
+  },
+  "layers": {
+    "4g": {
+      "source": {
+        "placemarks": 15305,
+        "polygons": 15307,
+        "holes": 351223,
+        "polygons_kept": 1,
+        "holes_kept": 279,
+        "skipped_lines": 4
+      },
+      "clipped": {
+        "polygons": 6,
+        "holes": 266,
+        "vertices": 6291,
+        "area_km2": 4264.938
+      },
+      "output": {
+        "polygons": 6,
+        "holes": 266,
+        "vertices": 2741,
+        "area_km2": 4265.595
+      },
+      "changed_by_simplifying_km2": 1.736,
+      "seconds": 2.3,
+      "peak_memory_mb": 314
+    },
+    "5g": {
+      "source": {
+        "placemarks": 240448,
+        "polygons": 240448,
+        "holes": 852128,
+        "polygons_kept": 258,
+        "holes_kept": 2175,
+        "skipped_lines": 0
+      },
+      "clipped": {
+        "polygons": 278,
+        "holes": 2120,
+        "vertices": 28446,
+        "area_km2": 3733.549
+      },
+      "output": {
+        "polygons": 277,
+        "holes": 2024,
+        "vertices": 22072,
+        "area_km2": 3733.631
+      },
+      "changed_by_simplifying_km2": 1.672,
+      "seconds": 5.2,
+      "peak_memory_mb": 139
+    }
+  },
+  "gaps_without_4g": {
+    "polygons": 280,
+    "holes": 0,
+    "vertices": 2746,
+    "area_km2": 304.368
+  },
+  "five_g_without_four_g": {
+    "area_km2": 4.075,
+    "share_of_5g_area_percent": 0.11,
+    "patches": 624,
+    "patches_of_at_least_one_cell": 103,
+    "largest": [
+      {
+        "area_km2": 0.1708,
+        "lon_lat": [
+          145.17472,
+          -37.52063
+        ]
+      },
+      {
+        "area_km2": 0.1233,
+        "lon_lat": [
+          144.40534,
+          -37.59387
+        ]
+      },
+      {
+        "area_km2": 0.116,
+        "lon_lat": [
+          144.86839,
+          -37.51844
+        ]
+      },
+      {
+        "area_km2": 0.1144,
+        "lon_lat": [
+          144.50373,
+          -37.45384
+        ]
+      },
+      {
+        "area_km2": 0.0933,
+        "lon_lat": [
+          144.63416,
+          -37.49441
+        ]
+      }
+    ]
+  },
+  "built_with": {
+    "python": "3.14.6",
+    "shapely": "2.1.2",
+    "geos": "3.13.1"
+  }
+}

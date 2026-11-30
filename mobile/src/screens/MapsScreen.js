@@ -1,5 +1,4 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import NetInfo from '@react-native-community/netinfo';
 import * as Location from 'expo-location';
 import { ensureLocationPermission, hasLocationPermission } from '../locationPermission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,34 +18,37 @@ import {
 } from 'react-native';
 import { MapLibreView } from '../components';
 import {
-  analyzeRouteSignal,
-  buildNetworkZones,
-  computeDeadzoneDetour,
+  analyzeRouteCoverage,
+  COVERAGE_AREA,
+  COVERAGE_LAYERS,
+  COVERAGE_STATUS,
+  coverageAt,
+} from '../coverage';
+import { DEMO_WALK_BOUNDS } from '../coverage/demoWalk';
+import { useDemoWalk } from '../coverage/useDemoWalk';
+import {
   DEFAULT_CENTER,
   fetchWalkingRoute,
   formatCoordLabel,
   formatDistance,
   formatDuration,
   searchPlaces,
-  SIGNAL_META,
 } from '../mapUtils';
 import { colors } from '../theme/colors';
 
-function signalFromNetInfo(network) {
-  if (!network) return null;
-  if (network.isConnected === false) return 'no_signal';
-  const strength = network?.details?.strength;
-  if (Number.isFinite(strength) && strength >= 0) {
-    if (strength < 30) return 'weak';
-    if (strength < 65) return 'fair';
-    return 'good';
-  }
-  return network.isConnected ? 'good' : null;
+const ROUTE_REQUEST_INTERVAL_MS = 1000;
+
+function LegendItem({ color, label }) {
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.legendSwatch, { backgroundColor: color }]} />
+      <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
 }
 
 export function MapsScreen() {
   const [userLocation, setUserLocation] = useState(null);
-  const [userSignal, setUserSignal] = useState(null);
   const [locationDenied, setLocationDenied] = useState(false);
   const [locationGranted, setLocationGranted] = useState(false);
 
@@ -61,12 +63,29 @@ export function MapsScreen() {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(null);
 
-  const [avoidDeadzones, setAvoidDeadzones] = useState(true);
   const [routeData, setRouteData] = useState(null);
   const [routing, setRouting] = useState(false);
+  const lastRouteRequestAt = useRef(-Infinity);
 
   const [followSelf, setFollowSelf] = useState(true);
-  const [showSignalLayer, setShowSignalLayer] = useState(true);
+  const [showCoverage, setShowCoverage] = useState(true);
+  const [tappedSpot, setTappedSpot] = useState(null);
+  const demo = useDemoWalk();
+  const { stop: stopDemo } = demo;
+  const hasRouteEndpoints = Boolean(startPoint && destinationPoint);
+  const showDemo = Boolean(demo.hiker && !hasRouteEndpoints);
+  const sameRouteEndpoints =
+    hasRouteEndpoints &&
+    startPoint.latitude === destinationPoint.latitude &&
+    startPoint.longitude === destinationPoint.longitude;
+  const endpointKey = hasRouteEndpoints
+    ? `${startPoint.latitude},${startPoint.longitude}:${destinationPoint.latitude},${destinationPoint.longitude}`
+    : null;
+  const hasZeroLengthRoute =
+    sameRouteEndpoints ||
+    (routeData?.endpointKey === endpointKey && routeData.analysis.totalMeters === 0);
+  const visibleRoute =
+    hasRouteEndpoints && !hasZeroLengthRoute && routeData?.analysis.totalMeters > 0 ? routeData : null;
   const [mapStyle, setMapStyle] = useState('positron');
   const [statusNotice, setStatusNotice] = useState(null);
 
@@ -179,7 +198,8 @@ export function MapsScreen() {
         setLocationDenied(false);
 
         const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (active && lastKnown?.coords) {
+        if (!active) return;
+        if (lastKnown?.coords) {
           const fix = {
             latitude: lastKnown.coords.latitude,
             longitude: lastKnown.coords.longitude,
@@ -196,7 +216,8 @@ export function MapsScreen() {
         const current = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.High,
         }).catch(() => null);
-        if (active && current?.coords) {
+        if (!active) return;
+        if (current?.coords) {
           const fix = {
             latitude: current.coords.latitude,
             longitude: current.coords.longitude,
@@ -210,7 +231,7 @@ export function MapsScreen() {
           setStatusNotice(null);
         }
 
-        watcher = await Location.watchPositionAsync(
+        const subscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.High,
             timeInterval: 5000,
@@ -232,6 +253,8 @@ export function MapsScreen() {
             setStatusNotice(null);
           }
         );
+        if (active) watcher = subscription;
+        else subscription.remove();
       } catch {
         if (active) setLocationDenied(true);
       }
@@ -246,22 +269,6 @@ export function MapsScreen() {
   }, [locationGranted]);
 
   useEffect(() => {
-    let active = true;
-    NetInfo.fetch()
-      .then((net) => {
-        if (active) setUserSignal(signalFromNetInfo(net));
-      })
-      .catch(() => {});
-    const unsubscribeNet = NetInfo.addEventListener((net) => {
-      if (active) setUserSignal(signalFromNetInfo(net));
-    });
-    return () => {
-      active = false;
-      unsubscribeNet();
-    };
-  }, []);
-
-  useEffect(() => {
     if (followSelf && userLocation) {
       requestCamera({
         latitude: userLocation.latitude,
@@ -271,47 +278,34 @@ export function MapsScreen() {
     }
   }, [followSelf, userLocation, requestCamera]);
 
-  const zonesRef = useRef([]);
-  const zoneAnchorRef = useRef(null);
-
+  // Where search results are centred. It moves only after a real change of place, so a new GPS
+  // fix does not repeat the search.
+  const anchorRef = useRef(null);
   const anchorCenter = useMemo(() => {
     const candidate = startPoint ?? userLocation ?? DEFAULT_CENTER;
-    const prev = zoneAnchorRef.current;
+    const prev = anchorRef.current;
     if (
       !prev ||
       Math.abs(candidate.latitude - prev.latitude) > 0.01 ||
       Math.abs(candidate.longitude - prev.longitude) > 0.01
     ) {
-      zoneAnchorRef.current = candidate;
+      anchorRef.current = candidate;
     }
-    return zoneAnchorRef.current;
+    return anchorRef.current;
   }, [startPoint, userLocation]);
 
-  const zones = useMemo(() => {
-    const built = buildNetworkZones(anchorCenter, [], null, null);
-    zonesRef.current = built;
-    return built;
-  }, [anchorCenter]);
-
+  const searchQuery = activeField === 'start' ? startQuery : activeField === 'dest' ? destQuery : '';
   useEffect(() => {
-    if (!activeField) {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
-    const query = activeField === 'start' ? startQuery : destQuery;
-    if (!query || query.trim().length < 2 || query === 'My location') {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
-    }
+    setSearching(false);
+    setSearchResults([]);
+    setSearchError(null);
+    if (searchQuery.trim().length < 2 || searchQuery === 'My location') return;
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       setSearching(true);
-      setSearchError(null);
       try {
-        const results = await searchPlaces(query, anchorCenter);
+        const results = await searchPlaces(searchQuery, anchorCenter);
         if (!cancelled) setSearchResults(results);
       } catch {
         if (!cancelled) {
@@ -327,29 +321,25 @@ export function MapsScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeField, startQuery, destQuery, anchorCenter]);
+  }, [activeField, searchQuery, anchorCenter]);
 
   useEffect(() => {
-    if (!startPoint || !destinationPoint) {
+    if (hasRouteEndpoints) stopDemo();
+    if (!hasRouteEndpoints || sameRouteEndpoints) {
       setRouteData(null);
+      setRouting(false);
       return;
     }
 
     let cancelled = false;
+    setRouting(true);
     async function computeRoute() {
-      setRouting(true);
-      const detour = avoidDeadzones
-        ? computeDeadzoneDetour(startPoint, destinationPoint, zones)
-        : null;
-      const waypoints = detour
-        ? [startPoint, detour, destinationPoint]
-        : [startPoint, destinationPoint];
-
-      const fetched = await fetchWalkingRoute(waypoints);
+      lastRouteRequestAt.current = performance.now();
+      const fetched = await fetchWalkingRoute([startPoint, destinationPoint]);
       if (cancelled || !fetched) return;
 
-      const analysis = analyzeRouteSignal(fetched.coordinates, zones);
-      setRouteData({ ...fetched, analysis });
+      const analysis = analyzeRouteCoverage(fetched.coordinates);
+      setRouteData({ ...fetched, analysis, endpointKey });
       setRouting(false);
 
       setFollowSelf(false);
@@ -358,17 +348,18 @@ export function MapsScreen() {
       });
     }
 
-    computeRoute();
+    // The public routing service allows one request per second. Keep the latest endpoints.
+    const wait = Math.max(0, lastRouteRequestAt.current + ROUTE_REQUEST_INTERVAL_MS - performance.now());
+    const timer = setTimeout(computeRoute, Math.ceil(wait));
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [
-    startPoint?.latitude,
-    startPoint?.longitude,
-    destinationPoint?.latitude,
-    destinationPoint?.longitude,
-    avoidDeadzones,
-    zones,
+    hasRouteEndpoints,
+    sameRouteEndpoints,
+    endpointKey,
+    stopDemo,
     requestCamera,
   ]);
 
@@ -391,7 +382,6 @@ export function MapsScreen() {
     }
     setActiveField(null);
     setPickMode(null);
-    setSearchResults([]);
     Keyboard.dismiss();
   }
 
@@ -441,8 +431,27 @@ export function MapsScreen() {
     setPickMode(null);
   }
 
+  function handleToggleDemo() {
+    if (showDemo) {
+      stopDemo();
+      return;
+    }
+    // A planned route or the follow-me camera would pull the map away from the walk.
+    handleClearRoute();
+    setFollowSelf(false);
+    setTappedSpot(null);
+    requestCamera({
+      bounds: DEMO_WALK_BOUNDS,
+      padding: { top: 200, bottom: 100, left: 48, right: 72 },
+    });
+    demo.start();
+  }
+
   function handleMapTap(coord) {
-    if (!pickMode) return;
+    if (!pickMode) {
+      setTappedSpot(coord);
+      return;
+    }
     applyPoint(pickMode, {
       latitude: coord.latitude,
       longitude: coord.longitude,
@@ -485,47 +494,30 @@ export function MapsScreen() {
     }
   }
 
-  const quickWaypoints = useMemo(() => {
-    if (!activeField) return [];
-    const base = userLocation ?? DEFAULT_CENTER;
-    return [
-      {
-        id: 'quick-trailhead',
-        label: 'Trailhead Hub',
-        detail: 'Start point near map center',
-        latitude: base.latitude,
-        longitude: base.longitude,
-      },
-      {
-        id: 'quick-ridge',
-        label: 'North Ridge Lookout',
-        detail: 'Route across coverage zones',
-        latitude: base.latitude + 0.0095,
-        longitude: base.longitude + 0.0072,
-      },
-    ];
-  }, [activeField, userLocation]);
-
   const routeSignalBanner = useMemo(() => {
-    if (!routeData) return null;
-    const { status, deadzoneHits, weakHits, breakdown } = routeData.analysis;
-    if (status === 'deadzone') {
+    if (!visibleRoute) return null;
+    const { meters, gapCount, totalMeters } = visibleRoute.analysis;
+    if (gapCount > 0) {
       return {
         tone: 'danger',
-        title: `Crosses ${deadzoneHits.length} demo deadzone${deadzoneHits.length > 1 ? 's' : ''}`,
+        title: `No predicted coverage for ${formatDistance(meters.gap)} (${gapCount} stretch${gapCount > 1 ? 'es' : ''})`,
       };
     }
-    if (status === 'weak') {
+    if (meters.unknown > 0) {
       return {
         tone: 'warn',
-        title: `Crosses ${weakHits.length} demo weak-signal area${weakHits.length > 1 ? 's' : ''}`,
+        title:
+          meters.unknown >= totalMeters
+            ? 'No coverage data for this route'
+            : `No coverage data for ${formatDistance(meters.unknown)} of this route`,
       };
     }
-    if (status === 'unknown') {
-      return { title: breakdown.unknown === 1 ? 'Coverage unknown' : 'Coverage unknown along part of route' };
-    }
-    return { tone: 'ok', title: breakdown.fair ? 'Fair signal in demo coverage' : 'Good signal in demo coverage' };
-  }, [routeData]);
+    return { tone: 'ok', title: 'Predicted coverage along the whole route' };
+  }, [visibleRoute]);
+
+  // A tapped spot takes priority over the phone's own position.
+  const readoutSpot = tappedSpot ?? userLocation;
+  const readout = readoutSpot ? COVERAGE_STATUS[coverageAt(readoutSpot)] : null;
 
   return (
     <View
@@ -538,31 +530,63 @@ export function MapsScreen() {
         <MapLibreView
           initialCenter={anchorCenter}
           mapStyle={mapStyle}
-          showSignalLayer={showSignalLayer}
-          zones={zones}
-          routeSegments={routeData?.analysis?.segments ?? []}
+          coverage={COVERAGE_LAYERS}
+          showCoverage={showCoverage}
+          routeSegments={showDemo ? demo.segments : visibleRoute?.analysis.segments ?? []}
+          routeAttributed={showDemo || Boolean(visibleRoute && !visibleRoute.isFallback)}
           startPoint={startPoint}
           destinationPoint={destinationPoint}
           userLocation={userLocation}
+          simulatedHiker={showDemo ? demo.hiker : null}
           cameraRequest={cameraRequest}
           onMapTap={handleMapTap}
           onUserPan={() => setFollowSelf(false)}
         />
 
         <View style={styles.topLeftOverlay} pointerEvents="box-none">
-          {showSignalLayer ? (
-            <View style={styles.topSignalBar}>
-              <View style={styles.gradientTrack}>
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.no_signal.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.weak.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.fair.color }]} />
-                <View style={[styles.gradientStop, { backgroundColor: SIGNAL_META.good.color }]} />
+          {showCoverage ? (
+            <View style={styles.legend}>
+              <View style={styles.legendRow}>
+                <LegendItem color={COVERAGE_STATUS.gap.color} label="Dead zone (no predicted 4G)" />
+                <LegendItem color={COVERAGE_STATUS.unknown.color} label="No data" />
               </View>
-              <View style={styles.gradientLabels}>
-                <Text style={styles.gradientLabelText}>Deadzone</Text>
-                <Text style={styles.gradientLabelText}>Weak</Text>
-                <Text style={styles.gradientLabelText}>Good</Text>
-              </View>
+              {readout && !showDemo ? (
+                <View style={styles.legendRow}>
+                  <Text style={styles.readoutText}>
+                    {tappedSpot ? 'Tapped spot' : 'You are here'}:{' '}
+                    <Text style={{ color: readout.color }}>{readout.label}</Text>
+                  </Text>
+                  {tappedSpot ? (
+                    <Pressable
+                      onPress={() => setTappedSpot(null)}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear tapped spot"
+                    >
+                      <MaterialIcons name="close" size={16} color={colors.textPrimary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+              <Text style={styles.legendNote}>
+                Modelled Telstra outdoor coverage, {COVERAGE_AREA.referenceDate}. Not measured.
+                Source: ACCC, CC BY 2.5 AU.
+              </Text>
+            </View>
+          ) : null}
+
+          {showDemo ? (
+            <View style={[styles.demoCard, { borderColor: COVERAGE_STATUS[demo.hiker.status].color }]}>
+              <Text style={styles.demoTag}>
+                SIMULATION, not your location · {formatDistance(demo.meters)} of{' '}
+                {formatDistance(demo.totalMeters)}
+                {demo.finished ? ' · finished' : ''}
+              </Text>
+              <Text style={[styles.demoStatus, { color: COVERAGE_STATUS[demo.hiker.status].color }]}>
+                {demo.hiker.status === 'gap'
+                  ? 'Hiker is in a predicted dead zone'
+                  : `Hiker: ${COVERAGE_STATUS[demo.hiker.status].label}`}
+              </Text>
             </View>
           ) : null}
 
@@ -617,19 +641,19 @@ export function MapsScreen() {
           </Pressable>
           <View style={styles.pillDivider} />
           <Pressable
-            onPress={() => setShowSignalLayer((v) => !v)}
+            onPress={() => setShowCoverage((v) => !v)}
             accessibilityRole="button"
-            accessibilityLabel={showSignalLayer ? 'Hide cellular signal overlay' : 'Show cellular signal overlay'}
+            accessibilityLabel={showCoverage ? 'Hide coverage map' : 'Show coverage map'}
             style={({ pressed }) => [
               styles.pillHalfBottom,
-              showSignalLayer && styles.pillHalfActive,
+              showCoverage && styles.pillHalfActive,
               pressed && styles.pressed,
             ]}
           >
             <MaterialIcons
               name="cell-tower"
               size={21}
-              color={showSignalLayer ? colors.surface : colors.textPrimary}
+              color={showCoverage ? colors.surface : colors.textPrimary}
             />
           </Pressable>
         </View>
@@ -649,6 +673,26 @@ export function MapsScreen() {
             size={21}
             color={followSelf ? colors.surface : colors.textPrimary}
           />
+        </Pressable>
+
+        <Pressable
+          onPress={handleToggleDemo}
+          accessibilityRole="button"
+          accessibilityLabel={showDemo ? 'Stop the simulated walk' : 'Start a simulated walk'}
+          style={({ pressed }) => [
+            styles.demoBtn,
+            showDemo && styles.locationBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <MaterialIcons
+            name={showDemo ? 'stop' : 'directions-walk'}
+            size={20}
+            color={showDemo ? colors.surface : colors.textPrimary}
+          />
+          <Text style={showDemo ? styles.pillTextActive : styles.pillText}>
+            {showDemo ? 'Stop demo' : 'Demo walk'}
+          </Text>
         </Pressable>
       </View>
 
@@ -849,28 +893,6 @@ export function MapsScreen() {
                   </Pressable>
                 ))}
 
-                {searchResults.length === 0 && !searching
-                  ? quickWaypoints.map((wp) => (
-                      <Pressable
-                        key={wp.id}
-                        onPress={() =>
-                          applyPoint(activeField, {
-                            latitude: wp.latitude,
-                            longitude: wp.longitude,
-                            label: wp.label,
-                          })
-                        }
-                        accessibilityRole="button"
-                        style={({ pressed }) => [styles.suggestionItem, pressed && styles.pressed]}
-                      >
-                        <MaterialIcons name="terrain" size={19} color={colors.primary} />
-                        <View style={styles.suggestionTextCol}>
-                          <Text style={styles.suggestionTitle}>{wp.label}</Text>
-                          <Text style={styles.suggestionDetail}>{wp.detail}</Text>
-                        </View>
-                      </Pressable>
-                    ))
-                  : null}
               </ScrollView>
             </View>
           </>
@@ -949,13 +971,18 @@ export function MapsScreen() {
           </View>
         )}
 
-        {routeData && routeSignalBanner ? (
+        {hasZeroLengthRoute ? (
+          <View style={styles.routeSummary}>
+            <Text style={[styles.routeSubtitle, { color: colors.warn }]}>Choose a different destination.</Text>
+          </View>
+        ) : visibleRoute && routeSignalBanner ? (
           <View style={styles.routeSummary}>
             <View style={styles.routeSummaryHeader}>
               <View style={styles.routeTitleCol}>
                 <Text style={styles.routeTitle}>
-                  {formatDuration(routeData.durationSeconds)} · {formatDistance(routeData.distanceMeters)}
-                  {routeData.isFallback ? ' (Direct)' : ''}
+                  {visibleRoute.isFallback
+                    ? `Walking route unavailable · ${formatDistance(visibleRoute.distanceMeters)} straight-line`
+                    : `${formatDuration(visibleRoute.durationSeconds)} · ${formatDistance(visibleRoute.distanceMeters)}`}
                 </Text>
                 <Text
                   style={[
@@ -969,42 +996,28 @@ export function MapsScreen() {
                 </Text>
               </View>
               {routing ? <ActivityIndicator size="small" color={colors.primary} /> : null}
-              <Pressable
-                onPress={() => setAvoidDeadzones((v) => !v)}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  avoidDeadzones ? styles.avoidBtnActive : styles.avoidBtn,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <MaterialIcons
-                  name="shield"
-                  size={16}
-                  color={avoidDeadzones ? colors.surface : colors.textPrimary}
-                />
-                <Text style={avoidDeadzones ? styles.avoidBtnActiveText : styles.avoidBtnText}>
-                  {avoidDeadzones ? 'Avoiding' : 'Avoid'}
-                </Text>
-              </Pressable>
             </View>
 
-            {routeData.analysis?.breakdown ? (
-              <View style={styles.signalBarTrack}>
-                {(['good', 'fair', 'weak', 'no_signal', 'unknown']).map((key) => {
-                  const ratio = routeData.analysis.breakdown[key] ?? 0;
-                  if (ratio <= 0.01) return null;
-                  return (
-                    <View
-                      key={key}
-                      style={[
-                        styles.signalBarFill,
-                        { flex: ratio, backgroundColor: SIGNAL_META[key].color },
-                      ]}
-                    />
-                  );
-                })}
-              </View>
-            ) : null}
+            <View style={styles.signalBarTrack}>
+              {['covered', 'gap', 'unknown'].map((key) => {
+                const meters = visibleRoute.analysis.meters[key];
+                if (!meters) return null;
+                return (
+                  <View
+                    key={key}
+                    style={[
+                      styles.signalBarFill,
+                      { flex: meters, backgroundColor: COVERAGE_STATUS[key].color },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          </View>
+        ) : hasRouteEndpoints && routing ? (
+          <View style={[styles.routeSummary, styles.routeSummaryHeader]} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.routeSubtitle}>Calculating walking route...</Text>
           </View>
         ) : null}
       </Animated.View>
@@ -1028,7 +1041,7 @@ const styles = StyleSheet.create({
     right: 72,
     gap: 8,
   },
-  topSignalBar: {
+  legend: {
     backgroundColor: 'rgba(15, 21, 17, 0.90)',
     borderColor: colors.borderSubtle,
     borderWidth: 1,
@@ -1037,23 +1050,38 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     gap: 6,
   },
-  gradientTrack: {
+  legendRow: {
     flexDirection: 'row',
-    height: 6,
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 12,
+    rowGap: 4,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  legendSwatch: {
+    width: 10,
+    height: 10,
     borderRadius: 3,
-    overflow: 'hidden',
   },
-  gradientStop: {
-    flex: 1,
-  },
-  gradientLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  gradientLabelText: {
+  legendText: {
     color: colors.textPrimary,
     fontSize: 11,
     fontWeight: '600',
+  },
+  readoutText: {
+    flexShrink: 1,
+    color: colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  legendNote: {
+    color: colors.textSecondary,
+    fontSize: 10,
+    lineHeight: 14,
   },
   topRightPill: {
     position: 'absolute',
@@ -1086,6 +1114,16 @@ const styles = StyleSheet.create({
   pillHalfActive: {
     backgroundColor: colors.primary,
   },
+  pillText: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  pillTextActive: {
+    color: colors.surface,
+    fontSize: 14,
+    fontWeight: '700',
+  },
   bottomLeftLocationBtn: {
     position: 'absolute',
     left: 14,
@@ -1102,6 +1140,37 @@ const styles = StyleSheet.create({
   locationBtnActive: {
     backgroundColor: colors.primary,
     borderColor: colors.primary,
+  },
+  demoBtn: {
+    position: 'absolute',
+    left: 72,
+    bottom: 34,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 21, 17, 0.92)',
+    borderWidth: 1,
+    borderColor: colors.borderSubtle,
+  },
+  demoCard: {
+    backgroundColor: 'rgba(15, 21, 17, 0.94)',
+    borderWidth: 2,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  demoTag: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  demoStatus: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   pickBanner: {
     backgroundColor: 'rgba(15, 21, 17, 0.94)',
@@ -1337,34 +1406,6 @@ const styles = StyleSheet.create({
   routeSubtitle: {
     color: colors.textSecondary,
     fontSize: 13,
-  },
-  avoidBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.containerHi,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnActive: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.primary,
-    minHeight: 40,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-  },
-  avoidBtnText: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  avoidBtnActiveText: {
-    color: colors.surface,
-    fontSize: 13,
-    fontWeight: '600',
   },
   signalBarTrack: {
     flexDirection: 'row',
