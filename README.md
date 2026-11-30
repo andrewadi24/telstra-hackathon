@@ -1,6 +1,77 @@
 # telstra-hackathon
 
-Group hiking safety app for Telstra IoT Fest 2026.
+A group hiking safety app, built for Telstra IoT Fest 2026.
+
+A group of hikers shares one trip. Each phone checks in every few minutes with its position,
+battery and radio signal. When a hiker cannot be reached, the app reminds them, then alerts the
+rest of the group, then gives the trip leader the hiker's emergency contact. A coverage map shows
+where Telstra's network is predicted to drop out, before the group walks into it.
+
+## For the Telstra team
+
+### How it uses Telstra's network
+
+| Source | What the app does with it | State today |
+|---|---|---|
+| IoT Network Availability API | The backend asks for outages and planned work by suburb. The map shades a suburb with an outage or maintenance affecting 4G now. | Built end to end against the production gateway, with client credentials and the scope `iot-naap-network-availability:read`. The server needs `TELSTRA_CLIENT_ID` and `TELSTRA_CLIENT_SECRET`; without them the map says it couldn't check. |
+| IoT Loss Of Connectivity API | A report that a phone dropped off the network marks the hiker `lost_connection` and starts the alerts at once, without waiting for a missed check-in. | The receiving side is built: `POST /api/webhooks/telstra_loss_of_connectivity`. Subscribing members' numbers with Telstra and reading Telstra's own callback format are not built, so in a demo the report is sent by hand (`backend/app/loss_of_connectivity.py`). |
+| Location Retrieval API (beta, sandbox) | `GET /api/location/<phone>` passes one lookup through to the sandbox. | A pass-through only. The app does not use it: a hiker's position comes from the phone's GPS at each check-in. It needs `TELSTRA_LOCATION_TOKEN`, and a sandbox token lasts about an hour. |
+| Telstra's modelled coverage, published by the ACCC | The Maps tab shades predicted 4G dead zones and turns a planned route red where no coverage is predicted. | Bundled in the app for Melbourne to Lerderderg Gorge, as at 31 January 2026. It is a prediction, not a measurement. |
+| The phone's own radio reading (RSRP, RSRQ, service state) | Each check-in carries it, and the server turns it into a signal tier for each member. | Android only, through a small native module (`mobile/modules/telephony`). |
+
+### What works today
+
+- Accounts with a phone number and password, groups joined with a 6-character code, and trips
+  the leader starts and ends.
+- Check-ins from Android that keep going with the app closed or the screen off. A phone with no
+  connection queues them and sends them later.
+- A status for each member: `ok`, or `warning` with the issues `lost_connection`,
+  `missed_check_in`, `low_battery` and `weak_signal`.
+- Push alerts in three steps when a hiker cannot be reached: a reminder to the hiker at once, an
+  alert to the rest of the group after 2 minutes, and the hiker's details and emergency contact to
+  the trip leader after 30 minutes. A push that fails is retried for up to 6 hours.
+- The coverage map: predicted dead zones, route colouring, and outages and planned work by suburb.
+
+### What is simulated, and what is not built
+
+- Loss-of-connectivity reports are sent by hand, as described above.
+- **Demo walk** on the map replays a made-up hiker and made-up maintenance, labelled SIMULATED.
+- Coverage is modelled, and covers one demo area.
+- The Telstra webhook has no login or signature check, so anyone who knows a group ID and a
+  member's phone number can call it.
+- The backend sends no SMS. Phone numbers are not verified, and the emergency contact is shown to
+  the trip leader, not contacted.
+- Background check-ins and radio readings are native Android code. There is no iOS version of
+  either.
+
+### Try it
+
+- **The API** is hosted at `https://hackathon.justinhadinata.com`. Check it with
+  [`/api/health`](https://hackathon.justinhadinata.com/api/health) and read every route at
+  [`/api/swagger`](https://hackathon.justinhadinata.com/api/swagger).
+- **The app** is built from source: see [Mobile](#mobile-expo). Register two accounts, create a
+  group with one, join it with the other and start the trip.
+- **The map** works without a trip: open the Maps tab and press **Demo walk**.
+- **A lost connection**, with the backend running on your computer:
+  `python -m app.loss_of_connectivity <group id> +61412345678` (from `backend/`).
+
+### How it fits together
+
+```
+Android app (Expo)  -- HTTPS -->  Flask API + SQLite  -- Expo push service -->  the group's phones
+  bundled coverage                  |
+  and suburb data                   |-->  Telstra IoT Network Availability API
+                                    |<--  loss-of-connectivity webhook
+```
+
+The server runs in Docker on one VPS, behind Caddy for HTTPS. All data is in one SQLite file.
+Passwords and login tokens are stored only as hashes.
+
+### Team
+
+Andrew Adisaputra, Andrew Matthew Swasti, Justin Hadinata, Kevin Jonathan and Marcell J Sugianto.
+
+## Repository layout
 
 ```
 .
@@ -12,7 +83,7 @@ Group hiking safety app for Telstra IoT Fest 2026.
 
 ## Mobile (Expo)
 
-Requires Node 20+.
+Requires Node 22.13 or newer.
 
 ```bash
 cd mobile
@@ -27,6 +98,14 @@ and computer to the same Wi-Fi, then scan Expo's QR code.
 To use a different backend address, set `EXPO_PUBLIC_API_URL` in `mobile/.env`,
 for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`.
 Production builds use the VPS configured in `mobile/eas.json`.
+
+Background check-ins and radio readings are native Android code, which Expo Go does not include.
+To run the app with them, build it yourself (needs the Android SDK and a device or emulator):
+
+```bash
+cd mobile
+npx expo run:android
+```
 
 ### Coverage map
 
@@ -226,7 +305,6 @@ also be started manually from the Actions tab, with a choice of android / ios / 
    `npx eas-cli build -p ios --profile production` locally once to set up
    credentials.
 
-> The backend is served over plain HTTP on the IP address, so release builds
-> allow cleartext traffic (`expo-build-properties` in `app.json`). Once you
-> have a domain with HTTPS, update `EXPO_PUBLIC_API_URL` in `eas.json` and
-> remove that setting.
+> The API is served over HTTPS at `hackathon.justinhadinata.com`; Caddy gets and renews the
+> certificate. Plain HTTP on the IP address stays open for older app builds, which is why
+> release builds still allow cleartext traffic (`expo-build-properties` in `app.json`).
