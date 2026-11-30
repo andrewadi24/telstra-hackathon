@@ -1,232 +1,367 @@
-# telstra-hackathon
+# Group hiking safety app
 
-Group hiking safety app for Telstra IoT Fest 2026.
+**Telstra IoT Fest 2026** · Android app (React Native) + Flask API
 
+When someone in a hiking group goes quiet, the rest of the group often finds out too late. This app
+makes silence visible. Each hiker's phone checks in automatically during a trip, with its battery,
+signal and last position. If a check-in is missed, the app reminds that hiker, then alerts the group,
+then escalates to the trip leader with the hiker's emergency contact. Before and during the walk, a
+map shows where Telstra's coverage model predicts no 4G, and any outages Telstra reports nearby.
+
+Safety decisions come from [plain, testable rules](backend/app/status.py). No AI or machine learning
+is involved.
+
+---
+
+## For markers: where to start
+
+| I want to... | You need | Go to |
+|---|---|---|
+| **Use the app** (quickest) | An Android phone | [Install the APK](#1-install-the-app) |
+| **See alerts happen** with one phone | The APK and a web browser | [Demo walkthrough](#demo-walkthrough-one-phone-about-10-minutes) |
+| **Explore the API** | A web browser only | [Live API docs](https://hackathon.justinhadinata.com/api/swagger/) |
+| **Run it from source** | A computer with Android Studio | [Run from source](#run-from-source) |
+
+The backend is already live, so nothing needs to be set up to try the app.
+
+### Best environment
+
+| | Recommended | Why |
+|---|---|---|
+| **Phone** | A real Android phone with a SIM, Android 10 or newer | Only a real phone gives real signal readings. Older than Android 10 reports no radio strength. |
+| **Number of phones** | Two (one is enough with the walkthrough below) | You can see one hiker's silence alert another |
+| **Network** | Internet on the phone, notifications allowed | Check-ins, alerts and the map background need it |
+| **Computer** (source only) | macOS | The project is developed and built on macOS. The backend tests also run on Linux. Windows is untested. |
+
+iPhone is not supported: background check-ins, signal readings and push alerts are Android only.
+**Expo Go will not work**, because the app contains its own native Android code.
+
+---
+
+## 1. Install the app
+
+1. On the Android phone, open
+   **[the APK download](https://expo.dev/artifacts/eas/KVesTUCTUTXtB2D12M04YJqQeZzPT1rEVjGyOV0IWCY.apk)**
+   (about 72 MB, Android 7 or newer, available until **14 December 2026**). After that,
+   [build it from source](#run-from-source).
+2. Open the file. If Android asks, allow your browser to install unknown apps.
+3. Register with a name, an Australian mobile number such as `0412 345 678` (or an international
+   number starting with `+`), and a password of at least 6 characters. No SMS is sent, so a made-up
+   number works. Do not reuse a real password.
+
+The APK talks to the live server at `https://hackathon.justinhadinata.com`.
+
+## Demo walkthrough (one phone, about 10 minutes)
+
+Your phone is the trip leader. A second "hiker", created in the browser, goes quiet so you can watch
+what happens.
+
+**Set up the group**
+
+1. In the app, open **Groups** → **Create group**. Allow the permissions it asks for, and turn on
+   everything on the setup screen (including location "Allow all the time"). Note the **group code**.
+2. In a browser, open the [live API docs](https://hackathon.justinhadinata.com/api/swagger/).
+   Under `POST /auth/register`, choose **Try it out** and send a second person:
+   ```json
+   {
+     "name": "Sam",
+     "phone": "0400 123 987",
+     "password": "demo123",
+     "emergencyContactName": "Alex",
+     "emergencyContactPhone": "0400 123 988"
+   }
+   ```
+   If the number is already registered, change a few digits.
+3. Copy the `token` from the reply, press **Authorize** at the top of the page and paste it.
+4. Under `POST /groups/join`, send `{"joinCode": "YOUR_CODE"}`. Copy the `id` in the reply: that is
+   the group ID.
+
+**Watch the alerts**
+
+5. In the app, open the group → settings (gear) → **Edit interval** → **1 min** → **Save**.
+6. Go back and press **Start trip**.
+
+| Time after start | What you should see |
+|---|---|
+| About 1½ minutes | Sam shows as **Unreachable** under **Need help** |
+| About 3½ minutes | Your phone receives **"Sam can't be reached"** |
+| 30 minutes (optional) | Your phone receives **"Sam is still unreachable"** with Alex's details |
+
+7. Tap Sam in the member list to see the reason and last known details.
+8. Bring Sam back: in the browser, send `POST /groups/{groupId}/check-in` with
+   `{"battery": 10, "signal": "good"}`. Sam changes to **Low battery**. With a 1-minute interval,
+   Sam goes quiet again shortly afterwards.
+9. Optional: simulate Telstra reporting a lost connection with
+   `POST /webhooks/telstra_loss_of_connectivity`, filling in `group` and `phone`.
+
+**Try the map**
+
+10. Open **Maps** and press **Demo walk**: in about a minute, a simulated hiker walks into a
+    predicted dead zone at Lerderderg Gorge and back.
+11. Search for a starting point and destination inside the dashed box to see a walking route, with
+    the stretches that have no predicted 4G.
+12. End the trip from the group screen when you have finished.
+
+---
+
+## What the app does
+
+### Trips and check-ins
+
+- Create a group (one group is one trip) and share its 6-character code.
+- The leader starts and ends the trip and sets the check-in interval (1 to 1440 minutes, default 5).
+- Phones check in on their own. A background service keeps going with the screen off or the app
+  swiped away.
+- Each check-in carries battery, charging, battery saver, last position, and either the Wi-Fi
+  strength or the mobile radio reading.
+- With no connection, check-ins are queued on the phone and sent later, dated by when they were taken.
+
+### Member status
+
+| Shown as | Rule | Sends alerts? |
+|---|---|---|
+| **Unreachable** (missed check-in) | No check-in within the interval plus 30 seconds | Yes |
+| **Unreachable** (network report) | Telstra reports the phone lost connection, with no check-in since | Yes |
+| **Low battery** | 15% or less at the last check-in | No |
+| **Weak** / **No signal** | Signal tier is weak or none | No |
+| **Good** / **Fair** / **Unavailable** | Otherwise, by signal tier | No |
+
+### Alerts
+
+```mermaid
+flowchart LR
+    A[Hiker goes quiet] -->|straight away| B[Reminder to that hiker]
+    B -->|2 minutes| C[Alert to the rest of the group]
+    C -->|30 minutes in total| D[Leader gets the emergency contact]
 ```
-.
-├── mobile/    # React Native app (Expo, JavaScript)
-├── backend/   # Flask API
-├── data/      # Modelled Telstra coverage for the demo area (see data/README.md)
-└── scripts/   # VPS setup and the coverage data build (scripts/coverage/)
+
+- If the leader is the one who is unreachable, everyone else gets the 30-minute alert.
+- Each alert is sent once per incident. A failed push is retried for up to 6 hours, only while the
+  problem still exists.
+- If the server itself was down, hikers get extra time before being counted as missing.
+- When someone who missed a check-in reconnects, the group sees when.
+
+### Coverage map and outages
+
+| On the map | Meaning |
+|---|---|
+| Red shading | Predicted dead zone: no 4G (including spots with 5G only) |
+| Plain map inside the dashed box | Predicted 4G coverage |
+| Grey outside the box | No data |
+| Orange shading | Telstra reports an outage or maintenance affecting 4G now |
+
+- Coverage is Telstra's **modelled** outdoor coverage as at 31 January 2026, published by the ACCC,
+  for **Melbourne to Lerderderg Gorge**. It is a prediction, not a measurement. Shaded corners are
+  rounded for drawing only, by at most 40 m; status checks use the exact shapes.
+- Coverage lookups are stored in the app and work offline. The background map, search, routing and
+  outage checks need a connection.
+- Outages come from Telstra's IoT Network Availability API, checked by suburb (your own, a tapped
+  spot, or up to 12 along a route).
+- "No reported outages" says nothing about signal. A failed check shows "Couldn't check", never "no
+  outages".
+
+---
+
+## Run from source
+
+### Requirements
+
+| Tool | Version | Used for |
+|---|---|---|
+| Python | **3.11 or newer** (tested with 3.12 and 3.14) | Backend |
+| Node.js | **22.13+**, 24.3+ or 26 | Mobile app |
+| Android Studio | Current release | Android SDK and emulator |
+| Android SDK | Platform 37, Build-Tools 37.0.0, NDK 27.1.12297006 | Building the app (Gradle can fetch missing parts once licences are accepted) |
+| JDK | 17 (React Native's recommendation); 26 also builds | Building the app |
+
+You only need Python to run the backend.
+
+```bash
+git clone https://github.com/andrewadi24/telstra-hackathon.git
+cd telstra-hackathon
 ```
 
-## Mobile (Expo)
+### Backend
 
-Requires Node 20+.
+```bash
+cd backend
+python3 --version                   # must be 3.11+ (the Python that ships with macOS is older)
+python3 -m venv .venv
+source .venv/bin/activate           # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env                # Windows: copy .env.example .env
+flask --app run run                 # serves this computer only, on port 5000
+```
+
+Check it: <http://localhost:5000/api/health> returns `{"status":"ok"}`, and the interactive API docs
+are at <http://localhost:5000/api/swagger/> (the page loads its viewer from the internet). The
+database is created automatically.
+
+**Telstra features are optional.** Everything else works with the `.env` file left as copied.
+
+| Setting in `backend/.env` | Enables | Without it |
+|---|---|---|
+| `TELSTRA_CLIENT_ID`, `TELSTRA_CLIENT_SECRET` | Outage checks (needs the scope `iot-naap-network-availability:read`) | The map says it couldn't check |
+| `TELSTRA_LOCATION_TOKEN` | Sandbox location lookup (not used by the app) | That route answers 503 |
+
+`python run.py` also works, but it starts Flask's debugger and listens on your whole network, so
+use it only on a network you trust.
+
+To simulate a Telstra lost-connection report against your local server, run this from `backend/` in a
+second terminal with the virtual environment active. The group ID comes from `GET /groups`.
+
+```bash
+python -m app.loss_of_connectivity <group id> +61400123987
+```
+
+### Mobile app
+
+1. In Android Studio, install the SDK parts listed above.
+2. Set `ANDROID_HOME`. On macOS: `export ANDROID_HOME="$HOME/Library/Android/sdk"`
+3. Connect a phone with **USB debugging** on (check with `"$ANDROID_HOME/platform-tools/adb" devices`),
+   or start an emulator.
+4. Install and run, choosing **one** backend:
 
 ```bash
 cd mobile
 npm install
-npm start          # then scan the QR code with Expo Go, or press a / i
+
+# A) Use the live server (simplest)
+EXPO_PUBLIC_API_URL=https://hackathon.justinhadinata.com npx expo run:android
+
+# B) Use your local backend (keep the backend running)
+"$ANDROID_HOME/platform-tools/adb" reverse tcp:5000 tcp:5000
+EXPO_PUBLIC_API_URL=http://localhost:5000 npx expo run:android
 ```
 
-Start Flask using the backend instructions below. In Expo Go, the app calls
-Flask directly on port `5000` of the computer serving Expo. Connect the phone
-and computer to the same Wi-Fi, then scan Expo's QR code.
+On Windows PowerShell, set the variable first: `$env:EXPO_PUBLIC_API_URL="..."`, then run
+`npx expo run:android`.
 
-To use a different backend address, set `EXPO_PUBLIC_API_URL` in `mobile/.env`,
-for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:5000`.
-Production builds use the VPS configured in `mobile/eas.json`.
+The first build downloads Gradle and Android libraries, so allow extra time. Leave the terminal
+open: it serves the app's JavaScript.
 
-### Coverage map
+### Tests
 
-The Maps tab shows Telstra's **modelled** outdoor coverage as at 31 January 2026, from the ACCC
-(CC BY 2.5 AU), for Melbourne to Lerderderg Gorge. It is a prediction, not a measurement.
+```bash
+cd backend && source .venv/bin/activate && pytest      # 193 tests: rules, alerts, API
+cd mobile && node --test tests/*.test.mjs              # 36 tests: map, coverage, member status
+```
 
-| On the map | Meaning |
-|---|---|
-| Red shading | Dead zone: no predicted 4G (including spots with 5G only) |
-| Plain map inside the dashed box | Predicted coverage |
-| Grey outside the box | No data |
+Run each line from the repository root.
 
-Corners of the shaded areas are rounded for drawing only, moving an edge by at most 40 m. Status
-lookups and route colouring use the exact shapes.
+---
 
-Tap the map to read the status of a spot. A planned route turns red where no coverage is
-predicted. **Demo walk** replays a simulated hiker walking into a dead zone and back. It is for
-demonstrations: it does not change the phone's location, check in or tell the group anything.
+## How it works
 
-#### Outages and planned work
+```mermaid
+flowchart LR
+    P[Android app<br/>+ background service] -->|check-ins| S[Flask API<br/>status rules]
+    S --> DB[(SQLite)]
+    S -->|alerts via Expo and Firebase| P
+    T[Telstra APIs] <-->|outages, connectivity webhook| S
+    M[Bundled ACCC<br/>coverage data] --> P
+```
 
-The map also shows what Telstra's IoT Network Availability API reports for a suburb: an outage or
-planned maintenance now, work in the next 24 hours, later work, or nothing reported. It checks the
-suburb of the tapped spot (or your own) and the suburbs a planned route crosses, at most 12 of them.
-It does not scan the whole map.
-
-| On the map | Meaning |
-|---|---|
-| Orange shading | An outage or maintenance affecting 4G now, in a checked suburb |
-
-- "No reported outages" says nothing about signal: a suburb can be clear and still be a dead zone.
-- A check that fails shows "Couldn't check", never "no outages".
-- 5G-only events are mentioned but not shaded, because the coverage layer is 4G.
-- **Demo walk** shows made-up maintenance in the suburb where it starts, labelled SIMULATED.
-- It only informs the map. It does not change anyone's status or alerts.
-
-The app asks the backend, which holds the Telstra credentials: set `TELSTRA_CLIENT_ID` and
-`TELSTRA_CLIENT_SECRET` in `backend/.env` (see `.env.example`) and restart it. The client needs the
-scope `iot-naap-network-availability:read`. Without them the map says it couldn't check.
-
-The layers and suburb boundaries are bundled in the app (`mobile/src/coverage/data/`), so coverage
-lookups need no network, but the outage check and the background map do. To change the area or update the data, see
-[data/README.md](data/README.md) and rebuild the app. The demo walk
-(`mobile/src/coverage/demoWalk.js`) is a fixed path, so a new area needs a new path.
-
-## Backend (Flask)
-
-A group is one trip. People register with a phone number and password, create or
-join a group with its code, and the leader starts the trip. While it is in
-progress each phone checks in at least every few minutes (5 by default).
-
-Each member is `ok` or has a `warning` with a list of issues:
-
-| Issue | Rule | Push alert? |
+| Part | Technology | Where |
 |---|---|---|
-| `lost_connection` | Telstra reported the phone off the network, and it has not checked in since | Yes |
-| `missed_check_in` | The last check-in is older than the interval plus 30 seconds | Yes |
-| `low_battery` | The last reported battery was 15% or less | No |
-| `weak_signal` | The member's signal tier is `weak` or `none` (see below) | No |
+| Mobile app | React Native 0.88, Expo SDK 58, JavaScript | [`mobile/`](mobile/) |
+| Background check-ins | Kotlin foreground service | [`mobile/modules/heartbeat/`](mobile/modules/heartbeat/) |
+| Signal readings | Kotlin module (RSRP and RSRQ) | [`mobile/modules/telephony/`](mobile/modules/telephony/) |
+| Map | MapLibre with OpenFreeMap tiles | [`mobile/src/screens/MapsScreen.js`](mobile/src/screens/MapsScreen.js) |
+| API | Flask, SQLite, gunicorn, Caddy (HTTPS), Docker | [`backend/`](backend/) |
+| Status rules | The whole rule book | [`backend/app/status.py`](backend/app/status.py) |
+| Alerts and delivery | 15-second timer, push retries | [`alerts.py`](backend/app/alerts.py), [`push.py`](backend/app/push.py) |
+| Coverage data build | Python scripts | [`scripts/coverage/`](scripts/coverage/), [data notes](data/README.md) |
 
-After 30 minutes of unreachability, the trip leader's registered app devices receive a push with
-the hiker's name, group, when the phone became unreachable (Melbourne time), and their saved
-emergency contact.
-If the leader is the one who cannot be reached, every other member's registered devices receive it
-instead.
-After a missed check-in clears, the group shows when the hiker reconnected.
+<details>
+<summary><strong>How the signal tier is worked out</strong></summary>
 
-A phone with no connection queues its check-ins and sends them later, so each one is dated by
-when the phone took it, not by when it arrived. The phone sends `observedAt` and `sentAt`, both on
-its own clock, so a wrong phone clock does not matter. A late check-in never replaces newer
-readings. The position has its own fix time and accuracy.
+An active Wi-Fi connection takes priority: below 30% strength is weak, below 65% fair, otherwise
+good.
 
-A push alert that Expo cannot take (no connection, rate limit or server error) is sent again with
-growing pauses, for up to 6 hours, and only while the problem it reports is still there. Waiting
-pushes are kept in the database, so they survive a restart. Expo's receipts are checked 15
-minutes after sending.
+On mobile data, the tier is a score from RSRP (how strong the tower is, 75%) and RSRQ (how clean the
+signal is, 25%):
 
-A server that was down could not receive check-ins. When it starts, a member whose check-in fell
-due while it was down, or falls due in its first 2 minutes, has until the end of those 2 minutes
-before counting as missed. Someone already overdue before the outage is still alerted at once.
-
-Each check-in (the heartbeat) also carries the phone's `telephony` radio reading, `charging`
-and `lowPowerMode`. A member's signal is `good`, `fair`, `weak`, `none` (shown as "No Signal") or
-`unavailable` (the default when nothing usable has been reported). When the radio is in service,
-the tier is a score from RSRP (how strong the tower is, 75%) and RSRQ (how clean it is, 25%):
-
-```
-score = 100 * (0.75 * power + 0.25 * quality)
+```text
+score   = 100 * (0.75 * power + 0.25 * quality)
 power   = RSRP from 0 at -130 dBm to 1 at -80 dBm
 quality = RSRQ from 0 at -20 dB  to 1 at -10 dB     (-12 dB if the phone gives none)
 ```
 
 | Score | Tier | With a typical RSRQ, about |
 |---|---|---|
-| 70 or more | `good` | -97 dBm or stronger |
-| 55 to 70 | `fair` | -107 to -97 dBm |
-| 35 to 55 | `weak` | -120 to -107 dBm |
-| below 35 | `none` | weaker than -120 dBm |
+| 70 or more | good | -97 dBm or stronger |
+| 55 to 70 | fair | -107 to -97 dBm |
+| 35 to 55 | weak | -120 to -107 dBm |
+| below 35 | none | weaker than -120 dBm |
 
-`power_off`, `out_of_service` and `emergency_only` are `none`. With no usable radio reading (no
-reading, `unavailable`, `permission_denied` or no RSRP) the `signal` the phone worked out from its
-network connection is used, and if there is none the tier is `unavailable`. The rules and
-cut-offs are in `status.py` (`signal_tier`, `radio_score`).
+A phone that is powered off, out of service or limited to emergency calls is "none". With no usable
+radio reading, the app's own network estimate is used, otherwise the tier is "unavailable". The
+cut-offs are based on published figures and have not been calibrated in the field.
+</details>
 
-Where things are in `backend/app/`:
+---
 
-| File | What it holds |
+## What is real and what is simulated
+
+| Feature | Status |
 |---|---|
-| `status.py` | The status rules above. The whole rule book. |
-| `groups.py` | Group and trip routes, including check-in |
-| `alerts.py` | The 15-second timer that decides which push alerts are due |
-| `authentication.py` | Register, login, logout, profile |
-| `push.py` | Push-token routes, and delivery through Expo with retries and receipts |
-| `telstra.py` | The Telstra loss-of-connectivity webhook |
-| `db.py` | The SQLite tables |
+| Check-ins, status rules, push alerts | Real |
+| Phone signal, battery and position | Real readings from the phone |
+| Coverage map | Real published data, but a **model**, for one demo area |
+| Telstra outage checks | Real API calls when the server has Telstra credentials |
+| Telstra loss-of-connectivity | The webhook works, but numbers are **not yet subscribed** with Telstra, so reports are sent by hand |
+| Demo walk | **Simulated** hiker and **made-up** maintenance, labelled as such. It sends nothing. |
 
-Every route except health, register, login and the Telstra webhook needs
-`Authorization: Bearer <token>`. Full reference: `/api/swagger` on any running server.
-Phone numbers are not verified by SMS, and the backend sends no SMS.
+## Known limitations
 
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
-cp .env.example .env             # add your API credentials
-python run.py                    # http://localhost:5000/api/health
-pytest                           # run tests
+- It does not contact emergency services or send SMS, and it does not message the emergency contact
+  itself. It is not a substitute for a personal locator beacon.
+- It does not yet tell an expected dead zone apart from real trouble when deciding whether to alert.
+- A phone with no signal receives alerts late. Check-ins stop after a restart or force-stop until the
+  app is opened again, and the background service costs battery.
+- The **Ping** button on a member is a placeholder: it shows as sent but sends nothing.
+- There are no screens yet for leaving a group, removing a member or editing your profile.
+- Prototype security: phone numbers are not verified, login and group codes are not rate-limited, the
+  Telstra webhook and sandbox location lookup need no login, and the server also accepts plain HTTP.
+  **Do not enter sensitive information.**
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `No matching distribution found` during `pip install` | Your Python is too old. Create the virtual environment with 3.11 or newer. |
+| Port 5000 is in use, or returns 403 on macOS | Turn off **AirPlay Receiver** (System Settings → General → AirDrop & Handoff), or stop the other program |
+| "Unable to reach the trip server" with a local backend | Check the backend is running, repeat the `adb reverse` command, and set `EXPO_PUBLIC_API_URL` |
+| Installing fails because the app already exists | Uninstall the other copy first. The APK and your own build are signed differently. |
+| `SDK location not found` | Set `ANDROID_HOME` |
+| No notifications | Allow notifications, and set the app's battery use to **Unrestricted** |
+| Check-ins stop in the background | Finish the setup screen. Samsung, Xiaomi and Oppo may also put apps to sleep. |
+| Position stays old with the screen off | Turn **Battery Saver** off. It can stop GPS updates. |
+
+## Project layout
+
+```text
+.
+├── mobile/    # Android app, native Kotlin modules and tests
+├── backend/   # Flask API, tests and Docker setup
+├── data/      # Coverage data for the demo area
+├── scripts/   # Server setup and the coverage data build
+└── docs/      # Deployment and release guide
 ```
 
-Or run it exactly as production does, in Docker (Caddy on ports 80/443 → gunicorn):
+Deploying and releasing are covered in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-```bash
-cd backend
-cp .env.example .env
-docker compose up --build        # http://localhost/api/health
-```
+## Data and attribution
 
-Both containers use `restart: unless-stopped`, so they restart automatically if
-they crash and come back after the server reboots. The API container also has a
-health check (`docker compose ps` shows `healthy`).
-
-Handy commands on the VPS (`cd /opt/telstra-hackathon/backend`):
-
-```bash
-docker compose ps                # status + health
-docker compose logs -f api       # live logs
-docker compose restart api       # manual restart
-```
-
-## Releasing
-
-Releases are triggered by pushing a git tag.
-
-| What | Command | Result |
-|------|---------|--------|
-| Deploy backend to VPS | `git tag backend-v0.1.0 && git push origin backend-v0.1.0` | Tests run, code is synced to `31.220.63.39`, `docker compose up -d --build` rebuilds and restarts the containers, health check at `https://hackathon.justinhadinata.com/api/health` |
-| Production app build | `git tag mobile-v0.1.0 && git push origin mobile-v0.1.0` | EAS production build (Android `.aab`) starts on expo.dev |
-
-Bump the version number each time (tags must be unique). The mobile build can
-also be started manually from the Actions tab, with a choice of android / ios / all.
-
-### One-time setup
-
-**Backend / VPS**
-
-1. On the VPS, run the setup script once as a sudo-capable user (installs
-   Docker, starts it on boot, adds you to the `docker` group, creates the app
-   folder and a `.env`):
-   ```bash
-   scp backend/deploy/setup-server.sh <user>@31.220.63.39:~
-   ssh <user>@31.220.63.39 'bash setup-server.sh'
-   ```
-   Log out and back in once so the `docker` group applies, then put real
-   secrets in `/opt/telstra-hackathon/backend/.env` on the server.
-2. Create an SSH key just for deploys and authorise it on the VPS:
-   ```bash
-   ssh-keygen -t ed25519 -f deploy_key -N "" -C "github-actions"
-   ssh-copy-id -i deploy_key.pub <user>@31.220.63.39
-   ```
-3. In GitHub → Settings → Secrets and variables → Actions, add:
-   - `VPS_USER`: the VPS username
-   - `VPS_SSH_KEY`: the contents of the private `deploy_key` file
-
-**Mobile / EAS**
-
-1. Link the app to your Expo account once (adds `projectId` to `app.json`;
-   commit that change):
-   ```bash
-   cd mobile
-   npx eas-cli@latest login
-   npx eas-cli@latest init
-   ```
-2. Create an access token at expo.dev → Account settings → Access tokens, and
-   add it as the GitHub secret `EXPO_TOKEN`.
-3. iOS builds also need an Apple Developer account; run
-   `npx eas-cli build -p ios --profile production` locally once to set up
-   credentials.
-
-> The backend is served over plain HTTP on the IP address, so release builds
-> allow cleartext traffic (`expo-build-properties` in `app.json`). Once you
-> have a domain with HTTPS, update `EXPO_PUBLIC_API_URL` in `eas.json` and
-> remove that setting.
+- Coverage: Australian Competition and Consumer Commission (ACCC), Mobile Infrastructure Report data
+  release, Telstra data as at 31 January 2026,
+  [CC BY 2.5 AU](https://creativecommons.org/licenses/by/2.5/au/). Clipped, merged and simplified.
+  Coverage is modelled.
+- Suburb boundaries: Australian Bureau of Statistics, ASGS Edition 3 (2021),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Clipped and simplified; postcodes are
+  ABS postal areas.
+- Map data and the demo walk path © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+  contributors. Tiles by [OpenFreeMap](https://openfreemap.org/), search by
+  [Nominatim](https://nominatim.org/), walking routes by
+  [FOSSGIS](https://routing.openstreetmap.de/about.html).
